@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f2eadb">
+  <title>Avian Visitors · China</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23b33e26' d='M1 1h30v30H1z'/%3E%3Cpath fill='none' stroke='%23f4e7c7' stroke-width='2' d='M5 26l10-14q6-8 9 0l5 1-5 2q-1 5-10 6zM4 28l23-5M10 6v9M5 10h9M17 16l4-2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body data-mode="open">
+  <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <header>
+    <div class="imprint">
+      <h1>Avian Visitors <span>· China</span></h1>
+      <img class="seal" src="assets/seal.svg" alt="" width="40" height="40">
+    </div>
+    <p class="subtitle">A window microphone that hears birds and prints them as woodblock illustrations.</p>
+    <div class="tools">
+      <button id="sound" aria-pressed="false">
+        <svg viewBox="0 0 24 22" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true">
+          <path d="M2 8h4l6-5v16l-6-5H2z"/>
+          <path class="muted" d="m16 8 6 6m0-6-6 6"/>
+          <path class="audible" d="M16 7q4 4 0 8m3-11q7 7 0 14"/>
+        </svg><span>Sound off</span>
+      </button>
+      <button id="about">About</button>
+    </div>
+  </header>
+
+  <main>
+    <canvas id="plate" aria-hidden="true"></canvas>
+    <svg id="signal" aria-hidden="true"><path/></svg>
+    <div id="parts" role="group" aria-label="Explore the station parts"></div>
+    <aside id="detail" aria-labelledby="part-name" aria-hidden="true" inert>
+      <div class="overline" id="part-id"></div>
+      <button id="return" class="close" aria-label="Close part details"></button>
+      <h2 id="part-name"></h2>
+      <p id="spec"></p>
+      <p id="description"></p>
+    </aside>
+    <section id="birds" aria-label="Birds heard at the window" hidden></section>
+    <section id="station" aria-labelledby="name">
+      <h2 id="name">Window station</h2>
+      <div id="live" role="status" aria-live="polite" aria-atomic="true">
+        <span id="status">station disassembled</span>
+        <span id="record"></span>
+      </div>
+      <div class="listen-tools" hidden>
+        <div id="windows" role="group" aria-label="Detection history">
+          <button data-hours="1" aria-pressed="true" aria-label="Past hour">1H</button>
+          <button data-hours="24" aria-pressed="false" aria-label="Past 24 hours">24H</button>
+          <button data-hours="168" aria-pressed="false" aria-label="All seven days">ALL</button>
+        </div>
+        <button id="pause">Pause</button><button id="clear">Clear</button>
+      </div>
+      <button id="listen">
+        <svg viewBox="0 0 30 24" aria-hidden="true">
+          <path d="M2 11v2m3-6v10m3-8v6m3-12v18m3-15v12m3-8v4m3-10v16m3-13v10m3-8v6m3-4v2" stroke="currentColor" stroke-linecap="round" stroke-width="1.45"/>
+        </svg>
+        <span>Listen</span>
+      </button>
+    </section>
+    <div id="scale" aria-label="40 millimetre scale">
+      <div><span>0</span><span>20</span><span>40 mm</span></div>
+      <i></i>
+    </div>
+  </main>
+
+  <footer>Based on <a href="https://theodore.net/projects/AvianVisitors/">Avian Visitors</a> by <a href="https://github.com/Twarner491/AvianVisitors">Teddy Warner</a>, a project built on <a href="https://github.com/mcguirepr89/BirdNET-Pi">BirdNET-Pi</a>. Bird illustrations © <a href="https://github.com/Anjouhhh/AvianVisitors-China">Anjouhhh (AvianVisitors-China)</a>. Licensed <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>, non-commercial.</footer>
+
+  <dialog id="about-page" aria-labelledby="about-title">
+    <button class="close" aria-label="Close About" autofocus></button>
+    <h2 id="about-title">Avian Visitors · <em>China</em></h2>
+    <p>At the window, a USB microphone picks up birdsong. BirdNET-Pi records it and BirdNET identifies the species. Each visitor joins a collage of Japanese woodblock illustrations.</p>
+    <p>The finished station shows the last 24 hours on a framed e-ink panel by the window.</p>
+    <p class="note">This page simulates a week of visits. It never uses your microphone.</p>
+    <h3>Station parts</h3>
+    <ul id="inventory"></ul>
+    <h3>Project &amp; credits</h3>
+    <div id="links">
+      <div><a href="https://theodore.net/projects/AvianVisitors/">Avian Visitors by Teddy Warner</a> · <a href="https://github.com/Twarner491/AvianVisitors">Source files</a></div>
+      <a href="https://github.com/mcguirepr89/BirdNET-Pi">BirdNET-Pi</a>
+      <a href="https://github.com/Anjouhhh/AvianVisitors-China">Bird illustrations © Anjouhhh (AvianVisitors-China)</a>
+      <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>
+    </div>
+  </dialog>
+  <dialog id="postcard" aria-labelledby="bird-name">
+    <button class="close" aria-label="Close bird postcard" autofocus></button>
+    <h2 id="bird-name"></h2>
+    <p id="scientific"></p>
+    <div id="portraits"></div>
+    <div id="poses" role="group" aria-label="Illustration pose">
+      <button data-pose="perched">Perched</button><button data-pose="flight">In flight</button>
+    </div>
+    <p class="note"><a href="https://github.com/Anjouhhh/AvianVisitors-China">Illustrations © Anjouhhh</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a></p>
+  </dialog>
+  <canvas id="paper" aria-hidden="true"></canvas>
+</body>
+</html>

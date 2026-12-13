@@ -1,0 +1,23 @@
+# Local project kit, duplicate assets and working notes
+/refs/
+/KIT-README.md
+/PROMPT.md
+/NOTES.md
+
+# Keep the independent browser checks. Other QA files use the local kit.
+/qa/*
+!/qa/look.py
+!/qa/screens.py
+!/qa/exercise.py
+!/qa/cold.py
+
+# Local archives, environments and editor files
+*.zip
+/dist/
+__pycache__/
+.venv/
+.env*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
