@@ -1,13 +1,15 @@
 """Measure transfer, offline readiness and main-thread cost with CDP.
 
   python qa/perf.py [--runs 3] [--out perf.json] [--only h1,h3,s1,s3] [--profile]
+                    [--viewport 1440x900] [--dpr 1]
 
 H1  bytes on the wire (encodedDataLength) until the network goes quiet after
     load, with the cache disabled. By then every illustration is in memory.
-H2  seconds from the document request to the last response finishing, under
-    20 Mbps down / 40 ms RTT. In v1.1.0 that response is the last PNG the
-    illustration library awaits, so this is when the library resolves.
-    Cross-check: the last illustration onload inside the page (from timeOrigin).
+H2  seconds from navigation start (timeOrigin) until the illustration library
+    resolves, under 20 Mbps down / 40 ms RTT. Since perf-10x the page marks it
+    ('birds-ready'). v1.1.0 has no mark: its library resolves on the last
+    illustration onload, which is used instead. Also reported: the last response
+    finishing, from the document request (the phase 1 baseline's H2).
 H3  main-thread busy time over 10 s, untouched, open state: station and #frame.
     busy_ms is wall time of main-thread tasks (Performance.getMetrics
     TaskDuration); cpu_ms is the same in thread CPU time, steadier on a busy host.
@@ -16,7 +18,7 @@ S1  per-frame main-thread time during the station assembly: all top-level
     between marks set just before the click and just after listening starts.
     Also reported: the rAF callbacks alone and the interval between frames.
 S3  as H3, 2 s after the assembly ends, while listening.
-Every run pins viewport, DPR 1, reduced motion off, Asia/Shanghai time zone,
+Every run pins the viewport and DPR (default 1440x900 at 1), reduced motion off, Asia/Shanghai time zone,
 en-GB locale, the wall clock (Date starts at 2026-05-12 15:30 local and runs
 in real time) and Math.random. Each value is the median of --runs. --profile adds JS self-time and trace
 event hotspots (idle, assembly, listening); it is not used for the numbers.
@@ -25,7 +27,7 @@ Set AVIAN_CHANNEL=shell for Playwright's bundled headless shell (no Chrome insta
 from look import *
 import argparse, json, os, platform, statistics, time
 
-VIEW={'width':1440,'height':900}
+VIEW={'width':1440,'height':900}; DPR=1
 DOWN=20e6/8; RTT=40; QUIET=3.0; WINDOW=10.0
 SEED="""(()=>{let s=0x9e3779b9;Math.random=()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);
 t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}})()"""
@@ -44,7 +46,7 @@ def browser(p):
     return p.chromium.launch(channel=None if channel=='shell' else channel,headless=True)
 
 def open_page(b):
-    ctx=b.new_context(viewport=VIEW,device_scale_factor=1,reduced_motion='no-preference',
+    ctx=b.new_context(viewport=VIEW,device_scale_factor=DPR,reduced_motion='no-preference',
                       timezone_id='Asia/Shanghai',locale='en-GB')
     ctx.add_init_script(SEED);ctx.add_init_script(CLOCK)
     page=ctx.new_page()
@@ -98,7 +100,11 @@ def transfer(b):
         kinds[k]=kinds.get(k,0)+size
     nav=page.evaluate("JSON.stringify(performance.getEntriesByType('navigation')[0])")
     onload=page.evaluate("__birds")
-    out={'h1_bytes':sum(s for _,s in wire.done.values()),'h2_seconds':round(wire.last()-first,3),
+    mark=page.evaluate("performance.getEntriesByName('birds-ready')[0]?.startTime??null")
+    ready=mark if mark is not None else max(onload,default=0)
+    out={'h1_bytes':sum(s for _,s in wire.done.values()),'h2_seconds':round(ready/1000,3),
+         'h2_signal':'birds-ready mark' if mark is not None else 'last illustration onload',
+         'last_response_seconds':round(wire.last()-first,3),
          'requests':len(wire.sent),'illustrations':sum('/assets/birds/' in u and not u.endswith('.json') for _,u in wire.sent.values()),
          'failed':[wire.sent[r][1] for r in wire.failed if r in wire.sent],'bytes_by_kind':kinds,'load_event_seconds':round(json.loads(nav)['loadEventEnd']/1000,3),
          'illustration_onloads':len(onload),'last_illustration_onload_seconds':round(max(onload,default=0)/1000,3)}
@@ -250,11 +256,13 @@ if __name__=='__main__':
     ap=argparse.ArgumentParser()
     ap.add_argument('--runs',type=int,default=3);ap.add_argument('--out')
     ap.add_argument('--only',default='h1,h3,s1,s3');ap.add_argument('--profile',action='store_true')
+    ap.add_argument('--viewport',default='1440x900');ap.add_argument('--dpr',type=float,default=1)
     args=ap.parse_args()
+    VIEW=viewport(args.viewport);DPR=args.dpr
     result={'when':time.strftime('%Y-%m-%dT%H:%M:%S%z'),'platform':platform.platform(),'cpu':platform.processor() or os.cpu_count(),
             'channel':os.environ.get('AVIAN_CHANNEL','chrome'),'commit':git('rev-parse','HEAD'),
             'dirty':bool(git('status','--porcelain','--untracked-files=no')),
-            'throttle':{'down_mbps':20,'rtt_ms':RTT},'viewport':VIEW,'dpr':1,'runs':args.runs,'median':{},'samples':{}}
+            'throttle':{'down_mbps':20,'rtt_ms':RTT},'viewport':VIEW,'dpr':DPR,'runs':args.runs,'median':{},'samples':{}}
     with sync_playwright() as p:
         b=browser(p);result['browser']=b.version
         probe=b.new_page();result['gpu']=probe.evaluate("""()=>{const g=document.createElement('canvas').getContext('webgl');
