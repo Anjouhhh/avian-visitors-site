@@ -97,7 +97,7 @@ const visitors=new Visitors(()=>fx(true),paused=>{
   scene.paused=paused;status.textContent=paused?'listening paused':'listening · simulated';
   invalidate();
 });
-let redraw=true, last=0, travel=null, queued=false, rested=false, interval=1000/60;
+let redraw=true, last=0, travel=null, queued=false, rested=false, interval=1000/60, waveTimer;
 // The loop runs only while something moves. Every change of scene state
 // outside frame() goes through wake(), hover() or invalidate().
 function wake(){if(!queued){queued=true;requestAnimationFrame(frame)}}
@@ -247,7 +247,13 @@ function frame(now) {
   }else if(waving&&now-scene.traceAt>36){
     scene.wave(now);
   }
-  rested=!(travel||moving||waving);
+  // While listening only the wave changes, on the first frame more than
+  // 36 ms after the last trace. Sleep until then instead of every frame.
+  rested=!(travel||moving);
   if(!rested)wake();
+  else if(waving){
+    clearTimeout(waveTimer);
+    waveTimer=setTimeout(wake,scene.traceAt+36-performance.now());
+  }
 }
 wake();
