@@ -9,11 +9,16 @@ H2  seconds from the document request to the last response finishing, under
     illustration library awaits, so this is when the library resolves.
     Cross-check: the last illustration onload inside the page (from timeOrigin).
 H3  main-thread busy time over 10 s, untouched, open state: station and #frame.
+    busy_ms is wall time of main-thread tasks (Performance.getMetrics
+    TaskDuration); cpu_ms is the same in thread CPU time, steadier on a busy host.
 S1  per-frame main-thread time during the station assembly: all top-level
-    tasks between one animation frame callback and the next (p50/p95/max).
-    Also reported: the rAF callback alone and the interval between frames.
+    tasks between the start of one rendering frame and the next (p50/p95/max),
+    between marks set just before the click and just after listening starts.
+    Also reported: the rAF callbacks alone and the interval between frames.
 S3  as H3, 2 s after the assembly ends, while listening.
-Each value is the median of --runs. --profile adds JS self-time and trace
+Every run pins viewport, DPR 1, reduced motion off, Asia/Shanghai time zone,
+en-GB locale, the wall clock (Date starts at 2026-05-12 15:30 local and runs
+in real time) and Math.random. Each value is the median of --runs. --profile adds JS self-time and trace
 event hotspots (idle, assembly, listening); it is not used for the numbers.
 Set AVIAN_CHANNEL=shell for Playwright's bundled headless shell (no Chrome installed).
 """
@@ -28,15 +33,20 @@ t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}})()"""
 ONLOAD="""(()=>{const d=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');window.__birds=[];
 Object.defineProperty(HTMLImageElement.prototype,'src',{...d,set(v){if(String(v).includes('assets/birds/'))
 this.addEventListener('load',()=>__birds.push(performance.now()),{once:true});d.set.call(this,v)}})})()"""
-TRACE=['devtools.timeline','disabled-by-default-devtools.timeline','v8.execute','toplevel']
+START_MS=1778571000000   # 2026-05-12T07:30:00Z, 15:30 in Shanghai, birds active
+CLOCK="""(()=>{const R=Date,off=%d-R.now();class D extends R{constructor(...a){super(...(a.length?a:[R.now()+off]))}
+static now(){return R.now()+off}};window.Date=D})()"""%START_MS
+TRACE=['devtools.timeline','disabled-by-default-devtools.timeline','toplevel','blink.user_timing']
+PROFILE_TRACE=TRACE+['v8.execute']
 
 def browser(p):
     channel=os.environ.get('AVIAN_CHANNEL','chrome')
     return p.chromium.launch(channel=None if channel=='shell' else channel,headless=True)
 
 def open_page(b):
-    ctx=b.new_context(viewport=VIEW,device_scale_factor=1)
-    ctx.add_init_script(SEED)
+    ctx=b.new_context(viewport=VIEW,device_scale_factor=1,reduced_motion='no-preference',
+                      timezone_id='Asia/Shanghai',locale='en-GB')
+    ctx.add_init_script(SEED);ctx.add_init_script(CLOCK)
     page=ctx.new_page()
     page.on('pageerror',lambda e:print('ERROR',e,flush=True))
     return page,ctx.new_cdp_session(page)
@@ -54,9 +64,11 @@ class Wire:
         self.sent,self.done,self.failed,self.touched={},{},[],time.monotonic()
         cdp.on('Network.requestWillBeSent',self.send)
         cdp.on('Network.loadingFinished',self.finish)
-        cdp.on('Network.loadingFailed',lambda e:self.failed.append(e['requestId']))
+        cdp.on('Network.loadingFailed',self.fail)
     def send(self,e):
         if e['request']['url'].startswith('http'):self.sent[e['requestId']]=(e['timestamp'],e['request']['url']);self.touched=time.monotonic()
+    def fail(self,e):
+        self.failed.append(e['requestId']);self.touched=time.monotonic()
     def finish(self,e):
         if e['requestId'] in self.sent:self.done[e['requestId']]=(e['timestamp'],e['encodedDataLength']);self.touched=time.monotonic()
     def busy(self):return any(r not in self.done and r not in self.failed for r in self.sent)
@@ -91,22 +103,24 @@ def transfer(b):
          'failed':[wire.sent[r][1] for r in wire.failed if r in wire.sent],'bytes_by_kind':kinds,'load_event_seconds':round(json.loads(nav)['loadEventEnd']/1000,3),
          'illustration_onloads':len(onload),'last_illustration_onload_seconds':round(max(onload,default=0)/1000,3)}
     page.context.close()
+    assert not out['failed'] and out['illustrations']>=64,out
     return out
 
 def metrics(cdp):
     return {m['name']:m['value'] for m in cdp.send('Performance.getMetrics')['metrics']}
 
 def busy(page,cdp,seconds=WINDOW):
-    a=metrics(cdp);page.wait_for_timeout(seconds*1000);z=metrics(cdp)
+    cpu=page.context.new_cdp_session(page);cpu.send('Performance.enable',{'timeDomain':'threadTicks'})
+    a,c=metrics(cdp),metrics(cpu);page.wait_for_timeout(seconds*1000);z,y=metrics(cdp),metrics(cpu)
     span=z['Timestamp']-a['Timestamp']
     d={k:round((z[k]-a[k])*1000,1) for k in ['TaskDuration','ScriptDuration','LayoutDuration','RecalcStyleDuration']}
-    return {'busy_ms':d['TaskDuration'],'busy_pct':round(d['TaskDuration']/10/span,2),'script_ms':d['ScriptDuration'],
+    return {'busy_ms':d['TaskDuration'],'busy_pct':round(d['TaskDuration']/10/span,2),
+            'cpu_ms':round((y['TaskDuration']-c['TaskDuration'])*1000,1),'script_ms':d['ScriptDuration'],
             'layout_ms':d['LayoutDuration'],'style_ms':d['RecalcStyleDuration'],'window_s':round(span,2)}
 
-def ready(b,where='',pre=None):
+def ready(b,where=''):
     page,cdp=open_page(b)
     cdp.send('Network.enable');wire=Wire(cdp);cdp.send('Performance.enable')
-    if pre:pre(cdp)
     page.goto(url+where,wait_until='commit');settle(page,wire)
     page.wait_for_timeout(1000)
     assert page.locator('body').get_attribute('data-mode')=='open'
@@ -121,22 +135,33 @@ def assemble(page):
     page.wait_for_selector('body[data-mode=listening]',timeout=60000)
 
 class Tracer:
-    def __init__(self,cdp):
-        self.cdp,self.events,self.complete=cdp,[],False
+    """A trace bracketed by perf-a and perf-z marks, which also identify the page's main thread."""
+    def __init__(self,cdp,categories=TRACE):
+        self.cdp,self.events,self.complete,self.categories=cdp,[],None,categories
         cdp.on('Tracing.dataCollected',lambda e:self.events.extend(e['value']))
-        cdp.on('Tracing.tracingComplete',lambda e:setattr(self,'complete',True))
-    def start(self):
+        cdp.on('Tracing.tracingComplete',lambda e:setattr(self,'complete',e))
+    def start(self,page):
         self.cdp.send('Tracing.start',{'transferMode':'ReportEvents',
-            'traceConfig':{'includedCategories':TRACE,'recordMode':'recordAsMuchAsPossible'}})
+            'traceConfig':{'includedCategories':self.categories,'recordMode':'recordAsMuchAsPossible'}})
+        page.evaluate("performance.mark('perf-a')")
     def stop(self,page):
+        page.evaluate("performance.mark('perf-z')")
         self.cdp.send('Tracing.end')
-        while not self.complete:page.wait_for_timeout(100)
-        return self.main()
-    def main(self):
-        names={(e['pid'],e['tid']) for e in self.events if e.get('ph')=='M' and e.get('name')=='thread_name' and e['args'].get('name')=='CrRendererMain'}
-        count=lambda k:sum(1 for e in self.events if (e['pid'],e.get('tid'))==k and e.get('name')=='FireAnimationFrame')
-        key=max(names,key=count)
-        return [e for e in self.events if (e['pid'],e.get('tid'))==key and e.get('ph')=='X' and 'dur' in e]
+        for _ in range(300):
+            if self.complete:break
+            page.wait_for_timeout(100)
+        assert self.complete and not self.complete.get('dataLossOccurred'),'trace incomplete or lost data'
+        marks={e['name']:e for e in self.events if e.get('name') in ('perf-a','perf-z')}
+        a,z=marks['perf-a'],marks['perf-z']
+        self.window=(a['ts'],z['ts'])
+        self.pid,self.tid=a['pid'],a['tid']
+        return [e for e in self.events if (e['pid'],e.get('tid'))==(self.pid,self.tid) and e.get('ph')=='X' and 'dur' in e]
+    def frame_starts(self):
+        """Start of each rendering frame in the window; one per frame however many rAF callbacks run."""
+        lo,hi=self.window
+        mine=[e for e in self.events if e.get('pid')==self.pid and lo<=e.get('ts',0)<=hi]
+        starts=sorted({e['ts'] for e in mine if e.get('name')=='AnimationFrame' and e.get('ph')=='b'})
+        return starts or sorted(e['ts'] for e in mine if e.get('name')=='FireAnimationFrame')
 
 def per_frame(events,starts):
     """Main-thread busy ms in each [frame i, frame i+1), from the union of top-level tasks."""
@@ -159,20 +184,21 @@ def percentile(values,q):
 
 def frames(b):
     page,cdp=ready(b);tracer=Tracer(cdp)
-    tracer.start();a=metrics(cdp);t=time.monotonic()
+    tracer.start(page);a=metrics(cdp)
     assemble(page)
-    z=metrics(cdp);wall=time.monotonic()-t;events=tracer.stop(page)
-    fires=sorted((e['ts'],e['dur']/1000) for e in events if e['name']=='FireAnimationFrame')
-    rafs=[d for _,d in fires]
-    starts=[t for t,_ in fires]
-    work=per_frame(events,starts)
+    z=metrics(cdp);events=tracer.stop(page)
+    lo,hi=tracer.window
+    starts=tracer.frame_starts()
+    rafs=[e['dur']/1000 for e in events if e['name']=='FireAnimationFrame' and lo<=e['ts']<=hi]
+    assert len(starts)>10 and rafs,'no animation frames traced'
+    work=per_frame(events,starts+[hi])
     gaps=[(b-a)/1000 for a,b in zip(starts,starts[1:])]
-    span=z['Timestamp']-a['Timestamp']
+    span=(hi-lo)/1e6
     r=lambda v:round(v,3)
-    out={'frames':len(rafs),'fps':round(len(rafs)/span,1),
+    out={'frames':len(starts),'fps':round(len(starts)/span,1),
          'frame_busy_p50_ms':r(percentile(work,.5)),'frame_busy_p95_ms':r(percentile(work,.95)),'frame_busy_max_ms':r(max(work)),
          'raf_p50_ms':r(percentile(rafs,.5)),'raf_p95_ms':r(percentile(rafs,.95)),'raf_max_ms':r(max(rafs)),
-         'interval_p50_ms':r(percentile(gaps,.5)),'interval_p95_ms':r(percentile(gaps,.95)),'over_16ms':sum(w>16.7 for w in work),
+         'interval_p50_ms':r(percentile(gaps,.5)),'interval_p95_ms':r(percentile(gaps,.95)),'over_16_7ms':sum(w>16.7 for w in work),
          'busy_ms':round((z['TaskDuration']-a['TaskDuration'])*1000,1),'span_s':round(span,2)}
     page.context.close();return out
 
@@ -183,14 +209,15 @@ def listening(b):
 def hotspots(b):
     """Where idle, assembly and listening time goes: JS self time and trace events."""
     def run(label,where,act):
-        page,cdp=ready(b,where);tracer=Tracer(cdp)
+        page,cdp=ready(b,where);tracer=Tracer(cdp,PROFILE_TRACE)
         cdp.send('Profiler.enable');cdp.send('Profiler.setSamplingInterval',{'interval':200})
         if label=='listening':assemble(page);page.wait_for_timeout(2000)
-        cdp.send('Profiler.start');tracer.start()
+        cdp.send('Profiler.start');tracer.start(page)
         act(page)
         profile=cdp.send('Profiler.stop')['profile'];events=tracer.stop(page);page.context.close()
         nodes={n['id']:n['callFrame'] for n in profile['nodes']};self_ms={}
-        for sid,dt in zip(profile['samples'],profile['timeDeltas']):
+        # timeDeltas[i] is the gap before samples[i], so sample i lasts timeDeltas[i+1].
+        for sid,dt in zip(profile['samples'],profile['timeDeltas'][1:]):
             f=nodes[sid];k=f"{f['functionName'] or '(anonymous)'} {f['url'].rsplit('/',1)[-1]}:{f['lineNumber']+1}" if f['url'] else f['functionName']
             self_ms[k]=self_ms.get(k,0)+dt/1000
         for k in ['(idle)','(program)','(root)']:self_ms.pop(k,None)
@@ -202,13 +229,20 @@ def hotspots(b):
     return {'idle_station':run('idle','',wait),'idle_frame':run('idle','#frame',wait),
             'assembly':run('assembly','',assemble),'listening':run('listening','',wait)}
 
+def git(*args):
+    import subprocess
+    try:return subprocess.run(['git',*args],capture_output=True,text=True).stdout.strip()
+    except OSError:return None
+
 TASKS={'h1':lambda b:transfer(b),'h3':lambda b:{'station':idle(b,''),'frame':idle(b,'#frame')},
        's1':frames,'s3':listening}
 
 def median(runs):
     """Median of every number across runs, keeping the structure of the first."""
     head=runs[0]
-    if isinstance(head,dict):return {k:median([r[k] for r in runs]) for k in head}
+    if isinstance(head,dict):
+        keys=list(dict.fromkeys(k for r in runs for k in r))
+        return {k:median([r.get(k,0) for r in runs]) for k in keys}
     if isinstance(head,(int,float)) and not isinstance(head,bool):return statistics.median(runs)
     return head
 
@@ -218,9 +252,15 @@ if __name__=='__main__':
     ap.add_argument('--only',default='h1,h3,s1,s3');ap.add_argument('--profile',action='store_true')
     args=ap.parse_args()
     result={'when':time.strftime('%Y-%m-%dT%H:%M:%S%z'),'platform':platform.platform(),'cpu':platform.processor() or os.cpu_count(),
+            'channel':os.environ.get('AVIAN_CHANNEL','chrome'),'commit':git('rev-parse','HEAD'),
+            'dirty':bool(git('status','--porcelain','--untracked-files=no')),
             'throttle':{'down_mbps':20,'rtt_ms':RTT},'viewport':VIEW,'dpr':1,'runs':args.runs,'median':{},'samples':{}}
     with sync_playwright() as p:
         b=browser(p);result['browser']=b.version
+        probe=b.new_page();result['gpu']=probe.evaluate("""()=>{const g=document.createElement('canvas').getContext('webgl');
+          const x=g&&g.getExtension('WEBGL_debug_renderer_info');return x?g.getParameter(x.UNMASKED_RENDERER_WEBGL):null}""")
+        result['refresh_hz']=probe.evaluate("""()=>new Promise(ok=>{const t=[];const f=n=>{t.push(n);
+          t.length<61?requestAnimationFrame(f):ok(Math.round(60000/(t[60]-t[0])))};requestAnimationFrame(f)})""");probe.close()
         for task in args.only.split(','):
             samples=[]
             for i in range(args.runs):
@@ -229,5 +269,6 @@ if __name__=='__main__':
         if args.profile:result['hotspots']=hotspots(b)
         b.close()
     text=json.dumps(result,indent=1,ensure_ascii=False)
-    if args.out:open(args.out,'w',encoding='utf-8').write(text)
+    if args.out:
+        with open(args.out,'w',encoding='utf-8') as f:f.write(text)
     print(json.dumps(result['median'],indent=1))

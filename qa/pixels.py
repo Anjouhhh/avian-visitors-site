@@ -2,7 +2,7 @@
 
   python qa/pixels.py capture DIR      canvases, layout and screenshots at fixed moments
   python qa/pixels.py compare A B      every canvas pixel and layout entry must match
-  python qa/pixels.py ssim OLD NEW [--sheet out.png]
+  python qa/pixels.py ssim OLD NEW [--sheet out.png] [--out ssim.json]
                                        illustrations of two checkouts, paired by manifest
                                        order, at the widths they are shown and DPR 1/2/3
 
@@ -16,10 +16,11 @@ import argparse, base64, json, os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-SEED=open(Path(__file__).with_name('perf.py'),encoding='utf-8').read().split('SEED="""')[1].split('"""')[0]
+from perf import SEED, git
 START=datetime(2026,5,12,7,30,tzinfo=timezone.utc)   # 15:30 in Shanghai, birds active
 SIZES=[('1440x900',1),('390x844',2)]
-# (name, plate, steps): each step is (label, action, ms of fake time to run before capturing)
+# Each step: (label, action, ms of fake time to run). Labels are nominal: every
+# capture also runs 48 ms to flush frames, the same in every run.
 STATION=[('open',None,600),('asm-01000','listen',1000),('asm-04000',None,3000),('asm-08000',None,4000),
          ('asm-12000',None,4000),('asm-16000',None,4000),('listening',None,4000),('arrival',None,6500)]
 FRAME=[('open',None,600),('asm-00400','listen',400),('asm-03000',None,2600),('asm-10000',None,7000),
@@ -34,7 +35,7 @@ def calm(page):
     """Let real loads and decodes finish, then flush one frame of fake time."""
     page.wait_for_load_state('networkidle')
     page.wait_for_timeout(700)
-    page.clock.run_for(50)
+    page.clock.run_for(48)   # three frames on the 16 ms grid
     page.wait_for_timeout(200)
 
 def snapshot(page,folder,label):
@@ -48,10 +49,9 @@ def snapshot(page,folder,label):
       record:document.querySelector('#record')?.textContent,
       name:document.querySelector('#name')?.textContent,
       canvases:[...document.querySelectorAll('canvas[id]')].map(c=>[c.id,c.width,c.height]),
-      birds:[...document.querySelectorAll('.bird')].map(b=>{const r=b.getBoundingClientRect();
-        return [b.textContent.trim(),...[r.left,r.top,r.width,r.height].map(v=>Math.round(v*100)/100)]}),
-      parts:[...document.querySelectorAll('.part:not([hidden])')].map(b=>{const r=b.getBoundingClientRect();
-        return [b.dataset.key,...[r.left,r.top].map(v=>Math.round(v*100)/100)]})})""")
+      // Layout boxes, not transformed rects: CSS animations run on real time, not the fake clock.
+      birds:[...document.querySelectorAll('.bird')].map(b=>[b.textContent.trim(),b.offsetLeft,b.offsetTop,b.offsetWidth,b.offsetHeight]),
+      parts:[...document.querySelectorAll('.part:not([hidden])')].map(b=>[b.dataset.key,b.style.transform,b.offsetWidth,b.offsetHeight])})""")
     (folder/f'{label}.layout.json').write_text(json.dumps(layout,indent=1,ensure_ascii=False),encoding='utf-8')
     page.screenshot(path=str(folder/f'{label}.screen.png'),animations='disabled',caret='hide')
 
@@ -59,6 +59,9 @@ def capture(out):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as p:
         b=browser(p)
+        meta={'browser':b.version,'channel':os.environ.get('AVIAN_CHANNEL','chrome'),'commit':git('rev-parse','HEAD'),
+              'dirty':bool(git('status','--porcelain','--untracked-files=no')),'start':START.isoformat()}
+        (out/'capture.meta.json').write_text(json.dumps(meta,indent=1),encoding='utf-8')
         for size,dpr in SIZES:
             for plate,steps in [('station',STATION),('frame',FRAME)]:
                 ctx=b.new_context(viewport=viewport(size),device_scale_factor=dpr,
@@ -97,7 +100,9 @@ def uri(path):return 'data:image/png;base64,'+base64.b64encode(Path(path).read_b
 
 def compare(a,b):
     a,b=Path(a),Path(b);bad=0
-    names=sorted({f.name for f in a.iterdir()}|{f.name for f in b.iterdir()})
+    kept=lambda d:{f.name for f in d.iterdir() if f.name.endswith(('.png','.layout.json'))}
+    names=sorted(kept(a)|kept(b))
+    assert names,'nothing to compare'
     with sync_playwright() as p:
         br=browser(p);page=br.new_page()
         for name in names:
@@ -117,23 +122,30 @@ def compare(a,b):
 SSIM="""async ([a,b,width,dpr,paper])=>{
   const load=src=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src});
   const [x,y]=await Promise.all([load(a),load(b)]);
+  if(Math.abs(x.width/x.height-y.width/y.height)>.01)return {W:0,H:0,ssim:0,aspect:[x.width,x.height,y.width,y.height]};
   const W=Math.round(width*dpr),H=Math.round(W*x.height/x.width);
-  const luma=i=>{const c=new OffscreenCanvas(W,H).getContext('2d');
+  const pixels=i=>{const c=new OffscreenCanvas(W,H).getContext('2d');
     c.fillStyle=paper;c.fillRect(0,0,W,H);c.imageSmoothingQuality='high';c.drawImage(i,0,0,W,H);
-    const d=c.getImageData(0,0,W,H).data,out=new Float32Array(W*H);
-    for(let k=0;k<out.length;k++)out[k]=.299*d[4*k]+.587*d[4*k+1]+.114*d[4*k+2];return out};
+    return c.getImageData(0,0,W,H).data};
+  const channel=(d,w)=>{const out=new Float32Array(W*H);
+    for(let k=0;k<out.length;k++)out[k]=w[0]*d[4*k]+w[1]*d[4*k+1]+w[2]*d[4*k+2];return out};
   const g=[];let s=0;for(let k=-5;k<=5;k++){g.push(Math.exp(-k*k/4.5));s+=g.at(-1)}
   for(let k=0;k<11;k++)g[k]/=s;
   const blur=v=>{const t=new Float32Array(W*H),o=new Float32Array(W*H);
     for(let y=0;y<H;y++)for(let x=0;x<W;x++){let a=0;for(let k=-5;k<=5;k++){const xx=Math.min(W-1,Math.max(0,x+k));a+=g[k+5]*v[y*W+xx]}t[y*W+x]=a}
     for(let y=0;y<H;y++)for(let x=0;x<W;x++){let a=0;for(let k=-5;k<=5;k++){const yy=Math.min(H-1,Math.max(0,y+k));a+=g[k+5]*t[yy*W+x]}o[y*W+x]=a}
     return o};
-  const p=luma(x),q=luma(y),n=W*H,mul=(u,v)=>{const o=new Float32Array(n);for(let k=0;k<n;k++)o[k]=u[k]*v[k];return o};
-  const mp=blur(p),mq=blur(q),pp=blur(mul(p,p)),qq=blur(mul(q,q)),pq=blur(mul(p,q));
-  const C1=(.01*255)**2,C2=(.03*255)**2;let total=0;
-  for(let k=0;k<n;k++){const a=mp[k],b=mq[k],va=pp[k]-a*a,vb=qq[k]-b*b,cv=pq[k]-a*b;
-    total+=((2*a*b+C1)*(2*cv+C2))/((a*a+b*b+C1)*(va+vb+C2))}
-  return {W,H,ssim:total/n};
+  const n=W*H,mul=(u,v)=>{const o=new Float32Array(n);for(let k=0;k<n;k++)o[k]=u[k]*v[k];return o};
+  const score=(p,q)=>{
+    const mp=blur(p),mq=blur(q),pp=blur(mul(p,p)),qq=blur(mul(q,q)),pq=blur(mul(p,q));
+    const C1=(.01*255)**2,C2=(.03*255)**2;let total=0;
+    for(let k=0;k<n;k++){const a=mp[k],b=mq[k],va=pp[k]-a*a,vb=qq[k]-b*b,cv=pq[k]-a*b;
+      total+=((2*a*b+C1)*(2*cv+C2))/((a*a+b*b+C1)*(va+vb+C2))}
+    return total/n};
+  // Luma plus each RGB channel, so chroma loss from 4:2:0 encodes also counts. The gate is the minimum.
+  const dx=pixels(x),dy=pixels(y),weights={luma:[.299,.587,.114],r:[1,0,0],g:[0,1,0],b:[0,0,1]},parts={};
+  for(const [k,w] of Object.entries(weights))parts[k]=score(channel(dx,w),channel(dy,w));
+  return {W,H,ssim:Math.min(...Object.values(parts)),parts};
 }"""
 
 def poses(root):
@@ -158,6 +170,7 @@ def ssim(old,new,sheet=None,widths=WIDTHS,dprs=DPRS):
                 for d in dprs:
                     r=page.evaluate(SSIM,[mime(x),mime(y),w,d,PAPER])
                     rows.append({'bird':name,'pose':i,'width':w,'dpr':d,'ssim':round(r['ssim'],5),
+                                 'channels':{k:round(v,5) for k,v in r.get('parts',{}).items()},
                                  'old_bytes':x.stat().st_size,'new_bytes':y.stat().st_size})
             print(name,i,min(r['ssim'] for r in rows[-len(widths)*len(dprs):]),flush=True)
         if sheet:side_by_side(page,a,b,rows,sheet)
@@ -173,17 +186,21 @@ def ssim(old,new,sheet=None,widths=WIDTHS,dprs=DPRS):
 def side_by_side(page,a,b,rows,out):
     """The four least similar illustrations at their largest width and DPR 2: old left, new right."""
     w=max(r['width'] for r in rows)
-    picked=sorted({(r['bird'],r['pose']) for r in sorted(rows,key=lambda r:r['ssim'])[:40]},
-                  key=lambda k:min(r['ssim'] for r in rows if (r['bird'],r['pose'])==k))[:4]
-    pairs=[[mime(x),mime(y),f'{n} {i}'] for (n,i,x),(_,_,y) in zip(a,b) if (n,i) in picked]
+    worst={}
+    for r in rows:
+        k=(r['bird'],r['pose']);worst[k]=min(worst.get(k,1),r['ssim'])
+    picked=sorted(worst,key=worst.get)[:4]
+    files={(n,i):(x,y) for (n,i,x),(_,_,y) in zip(a,b)}
+    pairs=[[mime(files[k][0]),mime(files[k][1]),f'{k[0]} {k[1]}  SSIM {worst[k]}'] for k in picked]
     data=page.evaluate("""async ([pairs,w,paper])=>{
       const load=src=>new Promise(ok=>{const i=new Image();i.onload=()=>ok(i);i.src=src});
-      const W=w*2,H=Math.round(W*795/1293),c=new OffscreenCanvas(W*2+12,(H+24)*pairs.length).getContext('2d');
+      const first=await load(pairs[0][0]);
+      const W=w*2,H=Math.round(W*first.height/first.width),c=new OffscreenCanvas(W*2+12,(H+24)*pairs.length).getContext('2d');
       c.fillStyle=paper;c.fillRect(0,0,c.canvas.width,c.canvas.height);c.imageSmoothingQuality='high';
-      c.font='16px sans-serif';c.fillStyle='#333';
+      c.font='16px sans-serif';
       for(const [k,[a,b,label]] of pairs.entries()){const y=k*(H+24);
         c.drawImage(await load(a),0,y+24,W,H);c.drawImage(await load(b),W+12,y+24,W,H);
-        c.fillText(label+'  (left v1.1.0, right new)',4,y+18)}
+        c.fillStyle='#333';c.fillText(label+'  (left: old, right: new, DPR 2)',4,y+18)}
       const blob=await c.canvas.convertToBlob();const r=new FileReader();
       return await new Promise(ok=>{r.onload=()=>ok(r.result);r.readAsDataURL(blob)})}""",[pairs,w,PAPER])
     Path(out).write_bytes(base64.b64decode(data.split(',',1)[1]))
