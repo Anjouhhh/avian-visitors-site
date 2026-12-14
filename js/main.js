@@ -50,10 +50,10 @@ for(const [key,[name,hint]] of Object.entries(parts)) {
   if(compact[key])button.lastChild.dataset.short=compact[key];
   button.setAttribute('aria-label','Inspect '+name);
   button.addEventListener('click',()=>inspect(key));
-  button.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')scene.setHover(key)});
-  button.addEventListener('pointerleave',()=>scene.setHover(null));
-  button.addEventListener('focus',()=>{if(button.matches(':focus-visible'))scene.setHover(key)});
-  button.addEventListener('blur',()=>scene.setHover(null));
+  button.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')hover(key)});
+  button.addEventListener('pointerleave',()=>hover(null));
+  button.addEventListener('focus',()=>{if(button.matches(':focus-visible'))hover(key)});
+  button.addEventListener('blur',()=>hover(null));
   $('#parts').append(button);
   const item=document.createElement('li');
   item.textContent=({lid:'Printed case lid',base:'Printed case base',board:'Raspberry Pi 5, 8 GB',mic:'Movo M1 USB lavalier and clip',card:'microSD card, 32 GB or more',power:'27 W USB-C supply, US plug',
@@ -95,9 +95,14 @@ $('#sound').onclick=()=>{
 const scene=new Scene($('#plate'),labels);
 const visitors=new Visitors(()=>fx(true),paused=>{
   scene.paused=paused;status.textContent=paused?'listening paused':'listening · simulated';
-  redraw=true;
+  invalidate();
 });
-let redraw=true, last=0, travel=null;
+let redraw=true, last=0, travel=null, queued=false, rested=false, interval=1000/60;
+// The loop runs only while something moves. Every change of scene state
+// outside frame() goes through wake(), hover() or invalidate().
+function wake(){if(!queued){queued=true;requestAnimationFrame(frame)}}
+function invalidate(){redraw=true;wake()}
+function hover(key){scene.setHover(key);wake()}
 const sheets=document.querySelectorAll('[data-sheet]');
 function selectPlate(tab) {
   if(travel||scene.inspecting||scene.time||tab.getAttribute('aria-pressed')==='true')return;
@@ -107,7 +112,7 @@ function selectPlate(tab) {
   $('#parts').setAttribute('aria-label',onFrame()?'Explore the e-ink frame':'Explore the station parts');
   status.textContent=idleMessage();
   scene.changePlate(onFrame());
-  fx(true);redraw=true;
+  fx(true);invalidate();
 }
 for(const tab of sheets)tab.onclick=()=>selectPlate(tab);
 if(location.hash==='#frame')selectPlate($('[data-sheet=frame]'));
@@ -115,11 +120,11 @@ scene.reduced=reduced.matches;
 paperSurface($('#paper'));
 reduced.onchange=()=>{
   scene.reduced=reduced.matches;
-  scene.pan=scene.pointer=[0,0];redraw=true;
+  scene.pan=scene.pointer=[0,0];invalidate();
 };
 let pendingResize;
 window.addEventListener('resize',()=>{
-  scene.resize();redraw=true;
+  scene.resize();invalidate();
   clearTimeout(pendingResize);
   pendingResize=setTimeout(()=>{
     paperSurface($('#paper'));
@@ -139,7 +144,7 @@ function inspect(key) {
     $('#part-id').textContent=(onFrame()?'II':'I')+' · Part '+number(key)+' / '+String(Object.keys(catalog(key)).length).padStart(2,'0');
     $('#part-name').textContent=name;$('#spec').textContent=spec;$('#description').textContent=copy;
   }
-  scene.setHover(null);
+  hover(null);
   setMode(key?'detail':'open');
   $('#parts').inert=station.inert=!!key;
   $('#detail').inert=!key;
@@ -149,7 +154,7 @@ function inspect(key) {
     labels[previous].focus({preventScroll:true});
     if(!scene.open)scene.selected=null;
   }
-  fx(true);redraw=true;
+  fx(true);invalidate();
 }
 scene.canvas.onclick=e=>{
   if(travel||scene.time)return;
@@ -165,8 +170,9 @@ window.addEventListener('pointermove',e=>{
   if(travel||scene.time||scene.inspecting||e.pointerType!=='mouse')return;
   if(!scene.reduced)scene.pointer=[(e.clientX/innerWidth-.5)*3.3,(e.clientY/innerHeight-.5)*2.8];
   if(e.target===scene.canvas)scene.setHover(scene.locate(e.clientX,e.clientY));
+  wake();
 });
-scene.canvas.onpointerleave=()=>scene.setHover(null);
+scene.canvas.onpointerleave=()=>hover(null);
 
 $('#about').onclick=()=>{$('#about-page').showModal();fx(true)};
 for(const dialog of document.querySelectorAll('dialog')) {
@@ -194,7 +200,7 @@ listen.onclick=()=>{
   listen.querySelector('span').textContent=forward?'Assembling':'Taking apart';
   $('#parts').inert=true;
   scene.selected=null;scene.open=0;
-  setMode('moving');fx(true);
+  setMode('moving');fx(true);wake();
 };
 function animate(now) {
   const prev=scene.time, {forward,start,length,lead}=travel;
@@ -228,14 +234,20 @@ function animate(now) {
   listen.focus({preventScroll:true});
 }
 function frame(now) {
-  const dt=Math.min((now-last)/1000,.1);
+  queued=false;
+  // After a rest, step one ordinary frame, as if the loop had kept running.
+  if(!rested&&last)interval=now-last;
+  const dt=Math.min((rested?interval:now-last)/1000,.1);
   last=now;
   if(travel){animate(now);redraw=true}
-  if(scene.step(dt)||redraw){
+  const moving=scene.step(dt);
+  const waving=!scene.reduced&&!scene.paused&&visitors.active;
+  if(moving||redraw){
     scene.render(now);redraw=false;
-  }else if(!scene.reduced&&!scene.paused&&visitors.active&&now-scene.traceAt>36){
+  }else if(waving&&now-scene.traceAt>36){
     scene.wave(now);
   }
-  requestAnimationFrame(frame);
+  rested=!(travel||moving||waving);
+  if(!rested)wake();
 }
-requestAnimationFrame(frame);
+wake();
