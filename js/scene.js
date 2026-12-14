@@ -1,5 +1,7 @@
 import {blue, red, paper, between, project, add, group, path, line, disc, type, hatch, use, mix} from './engraving.js';
-import {layout, pose, smooth, constrain} from './motion.js';
+import {layout, pose, smooth, constrain, stationEnd, frameStart} from './motion.js';
+import {frameLayout} from './frame-motion.js';
+import {drawFrame} from './frame.js';
 import {board, card, holes} from './board.js';
 import {tray, lid, lip, origin, brick, hoodBack, hoodFace} from './case.js';
 import {tongue, plugA, plugC, capsule, powerCord, micCord, insideCord, powerEnd, wireEnd} from './leads.js';
@@ -35,16 +37,30 @@ function print(name,resolution) {
 
 function planLabels(v,p) {
   const {spread:f}=v;
+  const tight=v.small&&v.h<712;
   // The leaders and the artwork use the same part origins, including lift.
   if(v.upright) return {
-    lid:[add(p.lid,[-32,-33]),-43,-231],
-    board:[add(p.board,[28,5]),0,-122],
+    lid:[add(p.lid,[-32,-33]),tight?-59:-43,-231],
+    board:[add(p.board,[28,5]),tight?34:0,-122],
     card:[add(p.card,[3,2]),-85,-141],
-    base:[[-17,11],-13,39],
-    power:[add(p.powerUnit,[19,13]),35,94],
-    hood:[add(p.hood,[-8,-21]),27,-241],
-    mic:[add(p.coil,[3,7]),64,62]
+    base:[[-17,11],tight?-34:-13,39],
+    power:[add(p.powerUnit,[19,13]),35,tight?96:94],
+    hood:[add(p.hood,[-8,-21]),tight?37:27,-241],
+    mic:[add(p.coil,[3,7]),tight?(v.w-v.home[0]-50)/v.s:64,tight?65:62]
   };
+  if(v.short) {
+    const px=(x,y)=>[(x-v.home[0])/v.s,(y-v.home[1])/v.s];
+    const left=v.home[0]-78*v.s;
+    return {
+      lid:[add(p.lid,[-51,-27]),...px(left-29,50)],
+      board:[add(p.board,[12,-1]),...px(left-56,96)],
+      card:[add(p.card,[1,1]),...px(left-170,97)],
+      base:[[55,7],99,29],
+      power:[add(p.powerUnit,[14,12]),...px(Math.max(253,v.home[0]-127*v.s),v.home[1]+50*v.s)],
+      hood:[add(p.hood,[-8,-21]),...px(v.w-73,v.home[1]-165*v.s)],
+      mic:[add(p.mic,[-5,0]),...px(v.w-86,v.home[1]-67*v.s)]
+    };
+  }
   return {
     lid:[add(p.lid,[-51,-27]),-109,-188],
     board:[add(p.board,[12,-1]),-101,-152],
@@ -104,23 +120,48 @@ export class Scene {
   constructor(canvas,labels) {
     this.canvas=canvas;
     this.trace=document.querySelector('#signal path');
+    this.wireless=document.querySelector('#wireless');
     this.ctx=canvas.getContext('2d');
     this.labels=labels;
     this.lift=Object.fromEntries(Object.keys(labels).map(key=>[key,0]));
     this.pointer=[0,0];this.pan=[0,0];
-    this.open=0;this.time=0;
+    this.open=0;this.time=0;this.page=0;this.hits=[];this.frameHits=[];
     this.resize();
   }
   resize() {
     const v=this.view=layout(innerWidth,innerHeight);
+    v.frame=frameLayout(v);
+    v.field=v.frame.field;
     this.dpr=Math.min(devicePixelRatio,2);
     this.canvas.width=v.w*this.dpr;this.canvas.height=v.h*this.dpr;
     this.ctx.imageSmoothingQuality='high';
     this.scaleMark=document.getElementById('scale');
-    this.scaleMark.style.width=(v.s*40)+'px';
+    this.setScale(this.page===1&&this.time===0);
+  }
+  setScale(frame) {
+    const mm=frame?100:40;
+    const mark=this.scaleMark;
+    mark.setAttribute('aria-label',mm+' millimetre scale');
+    mark.querySelector('span:nth-child(2)').textContent=mm/2;
+    mark.querySelector('span:last-child').textContent=mm+' mm';
+    if(!frame)mark.style.width=(this.view.s*mm)+'px';
+  }
+  changePlate(frame) {
+    this.setHover(null);
+    this.selected=null;this.open=0;this.page=+frame;
+    this.pointer=this.pan=[0,0];
+    this.hits=[];this.frameHits=[];
+    this.setScale(frame);
   }
   locate(x,y) {
-    if(this.selected)return this.selected;
+    if(this.inspecting)return this.selected;
+    if(this.page) {
+      for(let i=this.frameHits.length-1;i>=0;i--){
+        const [key,hit]=this.frameHits[i];
+        if(hit(x,y))return key;
+      }
+      return null;
+    }
     for(const {img,pos,key} of this.hits.slice().reverse()){
       const i=(x-pos[0])/this.current.scale, j=(y-pos[1])/this.current.scale;
       if(img) {
@@ -163,8 +204,32 @@ export class Scene {
   }
   xy(a){return add(this.current.center,a.map(x=>x*this.current.scale))}
   render(now) {
-    const v=this.view,c=this.ctx,t=this.time,focus=smooth(0,1,this.open);
+    const v=this.view,c=this.ctx;
+    use(c);
+    c.setTransform(this.dpr,0,0,this.dpr,0,0);c.clearRect(0,0,v.w,v.h);
+    // Keep the exploded hit regions through a close transition. A quick
+    // second selection must never pick the part that is still zooming out.
+    if(!this.selected)this.frameHits=[];
+    const t=this.time-frameStart;
+    const returnStation=this.reduced?Number(t>7.75):smooth(7.6,8.43,t);
+    if(this.page<1||returnStation>0) {
+      c.save();
+      c.globalAlpha=returnStation||1;
+      this.trace.style.opacity=c.globalAlpha;
+      this.station(now,returnStation);
+      c.restore();
+    }else {
+      this.trace.removeAttribute('d');this.wireless.removeAttribute('d');
+    }
+    if(this.page>0)drawFrame(this,Math.max(0,t),this.page,dimension);
+  }
+  station(now,returnStation) {
+    const v=this.view,c=this.ctx,t=Math.min(this.time,stationEnd),focus=smooth(0,1,this.open);
     const p=this.current=pose(v,t,this.reduced,this.lift,this.pan);
+    if(returnStation) {
+      p.center=add(v.frame.stationCenter,[12*(1-returnStation),0]);
+      p.scale=v.frame.stationScale;
+    }else p.center=add(p.center,[-v.w*this.page,0]);
     const initial={center:p.center,scale:p.scale};
     if(this.selected) {
       // In portrait details gather the free ends for a closer look.
@@ -183,8 +248,6 @@ export class Scene {
     }
     const sc=p.scale;
     this.hits=[];
-    use(c);
-    c.setTransform(this.dpr,0,0,this.dpr,0,0);c.clearRect(0,0,v.w,v.h);
     const stage=(key,draw)=>{
       const inactive=this.selected&&this.selected!==key;
       const {center,scale}=inactive?initial:p;
@@ -268,7 +331,7 @@ export class Scene {
     }
     if(t>6.65)this.light();
     this.wave(now);
-    const alpha=(1-smooth(.05,.54,t))*(1-smooth(0,.39,focus));
+    const alpha=this.labels.lid.hidden?0:(1-smooth(.05,.54,t))*(1-smooth(0,.39,focus));
     if(alpha>0) {
       c.save();c.globalAlpha=alpha;
       this.annotations(p,v);c.restore();
@@ -284,7 +347,7 @@ export class Scene {
     const glow=smooth(6.68,6.97,p.time);
     const ripple=smooth(6.68,7.85,p.time);
     group(...a,()=>{
-      c.globalAlpha=glow;
+      c.globalAlpha*=glow;
       const g=c.createRadialGradient(0,0,0,0,0,s*6);
       g.addColorStop(0,'#ffd777');g.addColorStop(1,'#f6a42900');
       disc(0,0,s*6,g,null);disc(0,0,s*.84,'#ffecac','#bd642a',.65);
@@ -296,23 +359,34 @@ export class Scene {
   wave(now) {
     this.traceAt=now;
     const p=this.current;
+    this.wireless.removeAttribute('d');
     if(p.push<.7){
       this.trace.removeAttribute('d');
       return;
     }
     const [x,y]=this.xy(add(p.hood,[23,8]));
-    const size=constrain(this.view.w-x-48,0,129);
+    const {frame,upright}=this.view;
+    const linking=this.time>=frameStart+8.4;
+    const size=constrain((linking?frame.center[0]-frame.scale*115.5-12:this.view.w-48)-x,0,129);
     const phase=this.reduced||this.paused?0:now*.007;
     const d=[];
-    if(this.view.upright) {
+    if(upright) {
       const start=this.xy(add(p.hood,[10,40]));
       const end=this.xy(add(p.coil,[18,-9]));
       const w=(end[1]-start[1]);
-      for(let i=0;i<w;i++)d.push([start[0]+trace(i/w,phase)*.7,start[1]+i]);
+      for(let i=0;i<w;i++)d.push([start[0]+trace(i/w,phase)*(linking?.38:.7),start[1]+i]);
     }else {
       for(let i=0;i<size;i++)d.push([x+i,y+trace(i/size,phase)]);
     }
     this.trace.setAttribute('d',d.length?'M'+d.join('L'):'');
+    if(linking) {
+      const start=upright?d.at(-1):this.xy(add(p.hood,[21,29]));
+      const end=upright?[frame.center[0]+frame.scale*77,frame.center[1]-158.75*frame.scale]:
+        [frame.center[0]-115.5*frame.scale,frame.center[1]-24*frame.scale];
+      const mid=between(start,end,.5);
+      this.wireless.setAttribute('d','M'+start+' Q'+[end[0],mid[1]]+' '+end);
+      this.wireless.style.strokeDashoffset=this.reduced||this.paused?'0':String(-now*.018%6);
+    }
   }
   annotations(p,v) {
     const {w,small,upright}=v;
@@ -329,7 +403,7 @@ export class Scene {
       const center=constrain(left,(small?21:45)+width/2,w-width/2-(small?21:45));
       const sign=center>start[0]?1:-1;
       const end=[center-sign*(width/2+3),top];
-      element.style.transform='translate('+(center-width/2)+'px,'+(top-22)+'px)';
+      element.style.transform='translate('+Math.round(center-width/2)+'px,'+Math.round(top-22)+'px)';
       const bend=constrain(Math.abs(end[0]-start[0])*.31,5,24);
       const color=this.hover===key?red:'#49463a';
       const mid=[end[0]-sign*bend,end[1]];

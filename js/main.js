@@ -6,12 +6,12 @@ const CONFIG = {
 };
 
 import {Scene} from './scene.js';
-import {duration, beats, constrain} from './motion.js';
+import {duration, beats, constrain, stationEnd, frameStart, smooth} from './motion.js';
 import {paperSurface} from './engraving.js';
 import {Visitors} from './visitors.js';
 
 const $=selector=>document.querySelector(selector);
-const parts={
+const stationParts={
   lid:['Case lid','3D print','142.8 × 68.6 × 22 mm','The lid closes over the board and cable. Its four shallow inlays are printed in a second colour.'],
   board:['Raspberry Pi 5','8 GB','85 × 56 mm  ·  8 GB RAM','The Pi runs BirdNET-Pi and BirdNET. It records the microphone, identifies each call and sends the species name to the collage.'],
   card:['microSD card','32 GB minimum','15 × 11 × 1 mm  ·  32 GB minimum','The card holds Raspberry Pi OS and BirdNET-Pi. It slides into the underside slot, contacts first, with the label facing away from the board.'],
@@ -20,14 +20,34 @@ const parts={
   hood:['Mic mount','Tapered hood','30 × 75 × 31.9 mm','The printed hood holds the microphone close to the window. Its arch leaves the capsule open to sound. The hood is not weatherproof.'],
   power:['Power supply','USB-C','27 W  ·  52 × 52 × 36 mm','The supply powers the Pi through USB-C. It has fixed 17 mm US plug blades and a 1.2 m cable. Its 5.1 V output can deliver 5 A.']
 };
+const frameParts={
+  wood:['Wood frame','Mitred corners','A4 insert · portrait','Four mitred rails form a shallow recess. The inner lip holds the clear sheet, mat and display together.'],
+  acrylic:['Acrylic','Clear glazing','Transparent face sheet','The clear sheet sits just inside the wooden lip. The mat behind it keeps the display away from the glazing.'],
+  mat:['Window mat','Bevelled edge','A4 sheet · A5 opening','A bevelled paper window hides the edges of the panel and leaves a quiet border around the birds.'],
+  panel:['Inky Impression','13.3″ · Spectra 6','13.3″ · 1600 × 1200 px · six colours','The glass and driver board arrive bonded together. The amber flex stays attached. A 40-pin socket connects the Pi on the back.'],
+  zero:['Pi Zero 2 W','40-pin header','65 × 30 mm · Raspberry Pi Zero 2 W','The second Pi collects the collage over Wi-Fi and writes it to the display. Its two rows of pins plug straight into the back of the panel.'],
+  storage:['microSD','Frame system','15 × 11 × 1 mm','This second card holds Raspberry Pi OS and the frame software. It slides into the short end of the Zero.'],
+  upper:['Upper back','3D print','Printed backing · upper section','A recessed keyhole supports the frame on the wall. Two tongues align this larger print with the lower section.'],
+  lower:['Lower back','Cable outlet','Printed backing · lower section','The lower section meets the upper one below the Pi. A channel at the edge lets the flat power lead leave the frame.'],
+  lead:['Flat cable','Micro-USB','USB-A to Micro-USB','The thin lead runs from the PWR IN socket near the camera connector, through the notch and down to the adapter.'],
+  adapter:['USB adapter','Frame power','Low-profile USB power supply','A separate adapter powers the frame. Wi-Fi carries the bird records between the two computers.']
+};
+const parts={...stationParts,...frameParts};
+const compact={wood:'Frame',mat:'Mat',panel:'Display',zero:'Zero 2 W',
+  upper:'Top plate',lower:'Lower',lead:'Cable',adapter:'Adapter'};
 const labels={}, reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const station=$('#station'), listen=$('#listen'), status=$('#status');
 const setMode=value=>{document.body.dataset.mode=value};
-const number=key=>String(Object.keys(parts).indexOf(key)+1).padStart(2,'0');
+const catalog=key=>key in frameParts?frameParts:stationParts;
+const number=key=>String(Object.keys(catalog(key)).indexOf(key)+1).padStart(2,'0');
+const onFrame=()=>document.body.dataset.plate==='frame';
+const idleMessage=()=>onFrame()?'frame disassembled':'station disassembled';
 for(const [key,[name,hint]] of Object.entries(parts)) {
   const button=labels[key]=document.createElement('button');
   button.className='part';button.dataset.key=key;button.dataset.hint=hint;
-  button.innerHTML='<b>'+number(key)+'</b>'+name;
+  button.hidden=key in frameParts;
+  button.innerHTML='<b>'+number(key)+'</b><span>'+name+'</span>';
+  if(compact[key])button.lastChild.dataset.short=compact[key];
   button.setAttribute('aria-label','Inspect '+name);
   button.addEventListener('click',()=>inspect(key));
   button.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')scene.setHover(key)});
@@ -36,8 +56,9 @@ for(const [key,[name,hint]] of Object.entries(parts)) {
   button.addEventListener('blur',()=>scene.setHover(null));
   $('#parts').append(button);
   const item=document.createElement('li');
-  item.textContent=({lid:'Printed case lid',base:'Printed case base',board:'Raspberry Pi 5, 8 GB',mic:'Movo M1 USB lavalier and clip',card:'microSD card, 32 GB or more',power:'27 W USB-C supply, US plug'})[key]||name;
-  $('#inventory').append(item);
+  item.textContent=({lid:'Printed case lid',base:'Printed case base',board:'Raspberry Pi 5, 8 GB',mic:'Movo M1 USB lavalier and clip',card:'microSD card, 32 GB or more',power:'27 W USB-C supply, US plug',
+    wood:'A4 wooden frame',acrylic:'Clear acrylic sheet',mat:'Mat with A5 opening',panel:'13.3″ Inky Impression, Spectra 6',zero:'Raspberry Pi Zero 2 W with headers',storage:'Frame microSD card',lead:'Flat Micro-USB cable'})[key]||name;
+  $(key in frameParts?'#frame-inventory':'#inventory').append(item);
 }
 for(const {label,url} of [
   {label:"Anjou's site",url:CONFIG.PERSONAL_SITE_URL},
@@ -77,6 +98,19 @@ const visitors=new Visitors(()=>fx(true),paused=>{
   redraw=true;
 });
 let redraw=true, last=0, travel=null;
+const sheets=document.querySelectorAll('[data-sheet]');
+function selectPlate(tab) {
+  if(travel||scene.inspecting||scene.time||tab.getAttribute('aria-pressed')==='true')return;
+  document.body.dataset.plate=tab.dataset.sheet;
+  for(const button of sheets)button.setAttribute('aria-pressed',String(button===tab));
+  for(const [key,label] of Object.entries(labels))label.hidden=(key in frameParts)!==onFrame();
+  $('#parts').setAttribute('aria-label',onFrame()?'Explore the e-ink frame':'Explore the station parts');
+  status.textContent=idleMessage();
+  scene.changePlate(onFrame());
+  fx(true);redraw=true;
+}
+for(const tab of sheets)tab.onclick=()=>selectPlate(tab);
+if(location.hash==='#frame')selectPlate($('[data-sheet=frame]'));
 scene.reduced=reduced.matches;
 paperSurface($('#paper'));
 reduced.onchange=()=>{
@@ -102,7 +136,7 @@ function inspect(key) {
   if(key) {
     scene.selected=key;
     const [name,,spec,copy]=parts[key];
-    $('#part-id').textContent='Part '+number(key)+' / 07';
+    $('#part-id').textContent=(onFrame()?'II':'I')+' · Part '+number(key)+' / '+String(Object.keys(catalog(key)).length).padStart(2,'0');
     $('#part-name').textContent=name;$('#spec').textContent=spec;$('#description').textContent=copy;
   }
   scene.setHover(null);
@@ -123,7 +157,9 @@ scene.canvas.onclick=e=>{
 };
 $('#return').onclick=()=>inspect(null);
 window.addEventListener('keydown',e=>{
-  if(e.key==='Escape'&&!$('dialog[open]'))inspect(null);
+  if(e.key!=='Escape'||$('dialog[open]'))return;
+  if(visitors.zoomed)visitors.zoom(false);
+  else inspect(null);
 });
 window.addEventListener('pointermove',e=>{
   if(travel||scene.time||scene.inspecting||e.pointerType!=='mouse')return;
@@ -152,19 +188,27 @@ listen.onclick=()=>{
   const forward=scene.time===0;
   if(!forward)visitors.stop();
   scene.setHover(null);scene.pointer=[0,0];scene.paused=false;
-  travel={forward,start:performance.now(),length:reduced.matches?1100:duration*1000};
+  const lead=onFrame()&&!reduced.matches?.68:0;
+  travel={forward,start:performance.now(),lead,length:reduced.matches?1850:(duration+lead)*1000};
   listen.disabled=true;listen.className='busy';
   listen.querySelector('span').textContent=forward?'Assembling':'Taking apart';
   $('#parts').inert=true;
+  scene.selected=null;scene.open=0;
   setMode('moving');fx(true);
 };
 function animate(now) {
-  const prev=scene.time, {forward,start,length}=travel;
+  const prev=scene.time, {forward,start,length,lead}=travel;
   const t=constrain((now-start)/length);
-  scene.time=(forward?t:1-t)*duration;
+  const cursor=(forward?t:1-t)*(duration+lead)-lead;
+  scene.time=Math.max(0,cursor);
+  scene.page=cursor<0?smooth(0,lead,-cursor):smooth(stationEnd,frameStart,scene.time);
+  if(scene.reduced)scene.page=Number(scene.page>=.5);
   for(const [,end] of beats)if((prev<end)!==(scene.time<end))fx();
   const stage=beats.find(([,end])=>end>scene.time);
-  const message=forward?stage?.[2]:'taking station apart';
+  const message=cursor<0?(forward?'moving to station':'returning to frame'):
+    forward?stage?.[2]:stage?.[3]||'taking station apart';
+  const title=scene.page>=.5?'II · E-ink frame':'I · Window station';
+  if($('#name').textContent!==title)$('#name').textContent=title;
   if(message&&status.textContent!==message)status.textContent=message;
   listen.style.setProperty('--progress',100*t+'%');
   if(t<1)return;
@@ -174,8 +218,14 @@ function animate(now) {
   listen.querySelector('span').textContent=forward?'Take apart':'Listen';
   listen.disabled=false;
   $('#parts').inert=forward;
-  if(forward)visitors.start(scene.view);
-  else status.textContent='station disassembled';
+  if(forward){
+    $('#name').textContent='Window station';
+    visitors.start(scene.view);
+  }else{
+    scene.changePlate(onFrame());
+    status.textContent=idleMessage();
+  }
+  listen.focus({preventScroll:true});
 }
 function frame(now) {
   const dt=Math.min((now-last)/1000,.1);

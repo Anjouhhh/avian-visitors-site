@@ -9,14 +9,14 @@
   <link rel="stylesheet" href="style.css">
   <script type="module" src="js/main.js"></script>
 </head>
-<body data-mode="open">
+<body data-mode="open" data-plate="station">
   <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   <header>
     <div class="imprint">
       <h1>Avian Visitors <span>· China</span></h1>
       <img class="seal" src="assets/seal.svg" alt="" width="40" height="40">
     </div>
-    <p class="subtitle">A window microphone that hears birds and prints them as woodblock illustrations.</p>
+    <p class="subtitle">A window microphone and a frame that prints the birds it hears.</p>
     <div class="tools">
       <button id="sound" aria-pressed="false">
         <svg viewBox="0 0 24 22" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true">
@@ -31,7 +31,7 @@
 
   <main>
     <canvas id="plate" aria-hidden="true"></canvas>
-    <svg id="signal" aria-hidden="true"><path/></svg>
+    <svg id="signal" aria-hidden="true"><path/><path id="wireless"/></svg>
     <div id="parts" role="group" aria-label="Explore the station parts"></div>
     <aside id="detail" aria-labelledby="part-name" aria-hidden="true" inert>
       <div class="overline" id="part-id"></div>
@@ -40,8 +40,23 @@
       <p id="spec"></p>
       <p id="description"></p>
     </aside>
-    <section id="birds" aria-label="Birds heard at the window" hidden></section>
+    <button id="enlarge" aria-label="Enlarge the framed bird collage" aria-expanded="false" aria-controls="print" hidden>
+      <canvas id="impression" width="800" height="1132" aria-hidden="true"></canvas>
+      <span><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M12 12l6 6M5 8h6M8 5v6"/></svg>View birds</span>
+    </button>
+    <section id="print" aria-labelledby="print-title" hidden>
+      <div class="print-bar">
+        <h2 id="print-title">Visitors <em>· 24 hours</em></h2>
+        <button id="fold" class="close" aria-label="Return to the frame"></button>
+      </div>
+      <div id="birds" role="group" aria-label="Birds heard at the window"></div>
+      <p id="empty" hidden>No visits in this window.</p>
+    </section>
     <section id="station" aria-labelledby="name">
+      <div id="plates" role="group" aria-label="Exploded drawings">
+        <button data-sheet="station" aria-pressed="true"><i>I</i> Station</button>
+        <button data-sheet="frame" aria-pressed="false"><i>II</i> E-ink frame</button>
+      </div>
       <h2 id="name">Window station</h2>
       <div id="live" role="status" aria-live="polite" aria-atomic="true">
         <span id="status">station disassembled</span>
@@ -49,8 +64,8 @@
       </div>
       <div class="listen-tools" hidden>
         <div id="windows" role="group" aria-label="Detection history">
-          <button data-hours="1" aria-pressed="true" aria-label="Past hour">1H</button>
-          <button data-hours="24" aria-pressed="false" aria-label="Past 24 hours">24H</button>
+          <button data-hours="1" aria-pressed="false" aria-label="Past hour">1H</button>
+          <button data-hours="24" aria-pressed="true" aria-label="Past 24 hours">24H</button>
           <button data-hours="168" aria-pressed="false" aria-label="All seven days">ALL</button>
         </div>
         <button id="pause">Pause</button><button id="clear">Clear</button>
@@ -74,10 +89,12 @@
     <button class="close" aria-label="Close About" autofocus></button>
     <h2 id="about-title">Avian Visitors · <em>China</em></h2>
     <p>At the window, a USB microphone picks up birdsong. BirdNET-Pi records it and BirdNET identifies the species. Each visitor joins a collage of Japanese woodblock illustrations.</p>
-    <p>The finished station shows the last 24 hours on a framed e-ink panel by the window.</p>
-    <p class="note">This page simulates a week of visits. It never uses your microphone.</p>
-    <h3>Station parts</h3>
+    <p>A second Pi in the frame collects the past 24 hours of visits over Wi-Fi. Six ink colours hold the picture on the screen between updates.</p>
+    <p class="note">Choose a plate to inspect its parts. Listen assembles both. Open the print to find a bird and compare its two poses. Visits and the faster ink refresh are simulated. This page never uses your microphone.</p>
+    <h3>I · Window station</h3>
     <ul id="inventory"></ul>
+    <h3>II · E-ink frame</h3>
+    <ul id="frame-inventory"></ul>
     <h3>Project &amp; credits</h3>
     <div id="links">
       <div><a href="https://theodore.net/projects/AvianVisitors/">Avian Visitors by Teddy Warner</a> · <a href="https://github.com/Twarner491/AvianVisitors">Source files</a></div>

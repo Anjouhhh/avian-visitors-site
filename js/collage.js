@@ -36,7 +36,7 @@ function caption(name,size,limit) {
 function stencil(item,diameter,font,unit,stride,variation) {
   const {preview,aspect}=item.bitmap;
   const cell=n=>Math.ceil(n/unit);
-  const captionBox=caption(item.species.common_name,font,Math.max(56,diameter*1.04));
+  const captionBox=font?caption(item.species.common_name,font,Math.max(56,diameter*1.04)):{width:0,height:0};
   const w=cell(Math.min(diameter*1.22,diameter*.84*aspect)*variation);
   const h=Math.round(w/aspect);
   const cw=cell(captionBox.width),ch=cell(captionBox.height);
@@ -93,28 +93,59 @@ function pack(entries,seed,W,H,size,font,unit) {
   return placed;
 }
 
-function printLayout(entries,view,seed) {
+function printLayout(entries,view,seed,extend=false) {
   const [l,t,r,b]=view.field;
-  const unit=view.small?2:3;
-  const W=Math.floor((r-l)/unit),H=Math.floor((b-t)/unit);
-  const font=view.small?10:view.w>1300?14:13;
-  let size=Math.min((b-t)*.82,Math.sqrt((r-l)*(b-t)/entries.length)*1.06,view.small?124:258);
+  const compact=view.small||view.short;
+  const unit=compact?2:3;
+  const width=r-l-(extend?19:0),height=extend?Math.max(400,b-t,entries.length*10500/width):b-t;
+  const W=Math.floor(width/unit),H=Math.floor(height/unit);
+  const font=compact?10:view.w>1300?14:13;
+  let size=Math.min(height*.82,Math.sqrt(width*height/entries.length)*1.06,compact?124:258);
   // Reflow all impressions at a common smaller scale when the next
   // wing cannot fit. Always include the entire selected set.
   for(let attempt=0;attempt<17;attempt++) {
-    const text=Math.max(view.small?10:11,font-Math.floor(attempt/3));
+    if(!extend&&compact&&size<48)return null;
+    const text=Math.max(compact?10:11,font-Math.floor(attempt/3));
     const fit=pack(entries,seed,W,H,size,text,unit);
-    if(fit)return {fit,unit,W};
+    if(fit)return {fit,unit,W,extend};
     size*=.925;
   }
   return null;
 }
-function capacity({w,small,upright}) {
-  return small?12:upright?18:w>=1400?28:w>=1180?23:18;
+// Keep the small print free of tiny captions. It uses the exact same
+// species, poses and order as the accessible, labelled enlargement.
+function impression(canvas,prints,seed) {
+  const ctx=canvas.getContext('2d');
+  const {width:w,height:h}=canvas;
+  ctx.clearRect(0,0,w,h);
+  if(!prints.length)return;
+  const unit=7,cols=108,rows=137;
+  let fit,size=Math.min(506,Math.sqrt(cols*rows/prints.length)*unit*1.13);
+  for(let attempt=0;attempt<20&&!fit;attempt++){
+    fit=pack(prints,seed,cols,rows,size,0,unit);size*=.91;
+  }
+  if(!fit)return;
+  ctx.save();
+  ctx.fillStyle='#403728';ctx.textAlign='center';ctx.font='italic 61px Georgia,serif';
+  ctx.fillText('Avian Visitors',w/2,82);
+  ctx.fillStyle='#a4422c';ctx.fillRect(w/2-6,109,12,12);
+  ctx.fillStyle='#655639';
+  for(const x of [w/2-119,w/2+26])ctx.fillRect(x,114,93,2);
+  ctx.imageSmoothingQuality='high';
+  for(const item of fit) {
+    const {x,y,imageX,w:iw,h:ih,item:entry}=item;
+    ctx.drawImage(entry.pose.source,(w-cols*unit)/2+(x+imageX)*unit,
+      142+y*unit,iw*unit,ih*unit);
+  }
+  ctx.restore();
+}
+function capacity({w,small,short,upright}) {
+  return small||short?12:upright?18:w>=1400?28:w>=1180?23:18;
 }
 export class Collage {
   constructor(container,open) {
     this.container=container;this.open=open;
+    this.paper=document.querySelector('#impression');
     this.tiles=new Map();this.order=[];this.version=0;
     // A transparent wing corner must not steal the neighbouring bird.
     container.addEventListener('click',event=>{
@@ -123,19 +154,21 @@ export class Collage {
       if(!this.layout?.fit.length)return;
       const {left,top}=container.getBoundingClientRect();
       const {unit,W,fit}=this.layout;
-      const x=Math.floor((event.clientX-left)/unit),y=Math.floor((event.clientY-top)/unit);
-      const hit=fit.find(s=>s.solid.includes((y-s.y)*W+x-s.x));
+      const x=Math.floor((event.clientX-left)/unit),y=Math.floor((event.clientY-top+container.scrollTop)/unit);
+      const hit=fit.find(s=>x>=s.x&&x<s.x+s.width&&y>=s.y&&y<s.y+s.height&&
+        s.solid.includes((y-s.y)*W+x-s.x));
       if(hit||tile)this.open(hit?.item||tile.entry);
     });
   }
   reset() {
     this.version++;this.tiles.clear();this.order=[];this.container.replaceChildren();
     this.layout={fit:[]};
+    impression(this.paper,[]);
+    this.paper.classList.remove('refresh');
+    document.querySelector('#empty').hidden=false;
   }
   async arrange(entries,view,seed,newcomer) {
     const version=++this.version;
-    const [l,t,r,b]=view.field;
-    Object.assign(this.container.style,{left:l+'px',top:t+'px',width:r-l+'px',height:b-t+'px'});
     const cap=capacity(view);
     const chosen=entries.slice(0,cap);
     if(!chosen.length){this.reset();return}
@@ -167,8 +200,20 @@ export class Collage {
       return {...entry,bitmap,tile};
     }));
     if(version!==this.version)return;
-    const layout=printLayout(prints,view,seed);
+    const change=this.layout?.fit.map(s=>s.item.species.id).join(',')!==order.join(',');
+    if(change) {
+      impression(this.paper,prints,seed);
+      this.paper.classList.remove('refresh');
+      void this.paper.offsetWidth;
+      this.paper.classList.add('refresh');
+    }
+    // A short landscape phone may need a taller sheet for readable captions.
+    // Always draw the framed print, even when the enlargement needs scrolling.
+    const layout=printLayout(prints,view,seed)||printLayout(prints,view,seed,true);
     if(!layout)return;
+    this.container.classList.toggle('extended',layout.extend);
+    if(!layout.extend)this.container.scrollTop=0;
+    document.querySelector('#empty').hidden=true;
     this.layout=layout;
     const {fit,unit}=layout;
     for(const [id,tile] of this.tiles) {

@@ -3,23 +3,41 @@ import {origin} from './case.js';
 import {usbY} from './board.js';
 import {powerEnd, wireEnd} from './leads.js';
 
-export const duration=8.15;
-export const beats=[
+export const stationEnd=8.15;
+const stationBeats=[
   [.12,1.14,'inserting microSD'],
   [1.19,2.32,'connecting microphone'],
   [2.37,3.77,'seating board'],
   [3.81,5.00,'closing lid'],
   [5.05,5.97,'fitting microphone'],
   [6.03,6.98,'connecting power'],
-  [7.01,duration,'starting station']
+  [7.01,stationEnd,'starting station']
 ];
+export const frameStart=stationEnd+.88;
+// Each operation has its own reversible interval, in seconds on Plate II.
+export const frameBeats=[
+  [.12,1.00,'seating the acrylic','lifting the acrylic'],
+  [1.03,1.84,'fitting the window mat','lifting the window mat'],
+  [1.88,2.91,'seating the display','lifting the display'],
+  [2.97,3.70,'inserting frame microSD','removing frame microSD'],
+  [3.77,4.81,'connecting 40 pins','releasing 40 pins'],
+  [4.87,5.89,'routing micro-USB','unrouting micro-USB'],
+  [5.92,7.13,'joining the back plates','lifting the back plates'],
+  [7.16,8.37,'powering the frame','disconnecting power'],
+  [8.40,9.20,'syncing the print','clearing the print']
+];
+export const beats=[...stationBeats,
+  [stationEnd,frameStart,'moving to the frame','returning to station'],
+  ...frameBeats.map(([a,b,...captions])=>[a+frameStart,b+frameStart,...captions])
+];
+export const duration=beats.at(-1)[1];
 export const constrain=(n,a=0,b=1)=>Math.max(a,Math.min(b,n));
 export function smooth(a,b,x) {
   const t=constrain((x-a)/(b-a));
   return t*t*(3-2*t);
 }
 function mechanism(i,t,reduced) {
-  const [a,b]=beats[i];
+  const [a,b]=stationBeats[i];
   if(reduced || i===6)return smooth(a,b,t);
   const travel=smooth(a,b-(b-a)*.14,t);
   const settle=Math.sin(Math.PI*constrain((t-a)/(b-a)*5-4));
@@ -27,27 +45,25 @@ function mechanism(i,t,reduced) {
 }
 export function layout(w,h) {
   const upright=w/h<1.02, small=w<620 && upright;
+  const short=!upright&&h<560;
   const margin=small?16:38;
   const s=upright ? Math.min((w-2*margin)/242,(h-(small?225:277))/374) :
-    Math.min((w-152)/365,h/288);
+    short?Math.min((w-225)/373,(h-130)/259):Math.min((w-152)/365,h/288);
   const spread=upright?0:constrain((w/s-396)*.24,0,44);
-  const y=upright ? ((small?102:111)+h-(small?132:179)+s*134)/2 : h*.771;
-  const home=[w*(upright?.493:w<1140?.522:.511),y];
+  const y=upright ? ((small?102:111)+h-(small?132:179)+s*134)/2 :
+    short?h*.5+s*78:h*.771;
+  const home=[short?(w+172)/2:w*(upright?.493:w<1140?.522:.511),y];
   const finalScale=upright?Math.min((w-2*margin)/202,(h-(small?190:150))/427):
     Math.min((w-206)/311,h/288);
   const final=[upright?w*.457:w*.525, upright?(small?83:98)+finalScale*102:Math.max(h*.313,91+finalScale*58)];
-  const bottom=final[1]+(upright?109:76)*finalScale;
-  const field=upright ?
-    [margin+4,bottom,w-margin-4,h-(small?192:214)] :
-    [Math.max(292,w*.229),bottom-4,w-53,h-71];
-  return {w,h,home,y,s,finalScale,final,field,upright,small,spread};
+  return {w,h,home,y,s,finalScale,final,upright,small,short,spread};
 }
 
 // All component origins are expressed in the same projected millimetres.
 // Each plug has shared endpoints with its socket and its flexible cable.
 export function pose(view,time,reduced,hover,parallax) {
   const {upright:u, spread, home, s, final, finalScale}=view;
-  const [insert,connect,lower,close,tuck,power,push]=beats.map((_,i)=>mechanism(i,time,reduced));
+  const [insert,connect,lower,close,tuck,power,push]=stationBeats.map((_,i)=>mechanism(i,time,reduced));
   const shift=smooth(3.01,5.99,time), follow=smooth(3.83,6.94,time);
   const k=(1-smooth(0,.33,time))*(reduced?0:1);
   const offset=(key,factor)=>[parallax[0]*factor*k, (parallax[1]*factor-hover[key]*2.15)*k];

@@ -202,23 +202,24 @@ export function board() {
   tower(usbY,false,'#4a4940');
   tower(45.8,true);
 }
+export const cardOutline='M0 .53L.54 0H4.5V.87H6.43L7.39 0H14.57L15 .44V10.58L14.55 11H4.05L2.78 9.52H.38L0 9.1Z';
 export function card() {
-  const outline='M0 .53L.54 0H4.5V.87H6.43L7.39 0H14.57L15 .44V10.58L14.55 11H4.05L2.78 9.52H.38L0 9.1Z';
   // Reverse side, contact edge on the right. The insertion label is on the back.
-  for (const z of [0,-.5,-1]) top(0,0,z,()=>path(outline,'#383534',ink,.21));
-  top(0,0,0,()=>{
-    path(outline,wash(0,0,11,11,'#59554b','#262726'),ink,.28);
-    line(.48,.84,.48,8.74,'#b6b19d',.27);
-    box(.96,1.42,6.55,7.49,.4,'#f0dcb4',ink,.14);
-    box(.96,1.42,6.55,2.16,.26,'#95432b',null);
-    type('microSD',4.24,2.56,1.39,paper,'center','bold');
-    type('32',3.72,5.79,3.62,ink,'center','bold');
-    type('GB',6.22,6.33,1.39,ink,'center','bold');
-    type('HC  I',4.25,7.87,1,blue);
-    range(8,i=>{
-      const x=(i===2||i===4)?8.22:8.89,y=.58+1.26*i;
-      box(x,y,14.79-x,1.03,.18,wash(x,y,14.8,y,'#ac772a','#f0d986','#d99f46'),ink,.1);
-      line(x+.51,y+.15,14.48,y+.15,'#fff2bc',.11);
-    });
+  for (const z of [0,-.5,-1]) top(0,0,z,()=>path(cardOutline,'#383534',ink,.21));
+  top(0,0,0,cardFace);
+}
+export function cardFace() {
+  path(cardOutline,wash(0,0,11,11,'#59554b','#262726'),ink,.28);
+  line(.48,.84,.48,8.74,'#b6b19d',.27);
+  box(.96,1.42,6.55,7.49,.4,'#f0dcb4',ink,.14);
+  box(.96,1.42,6.55,2.16,.26,'#95432b',null);
+  type('microSD',4.24,2.56,1.39,paper,'center','bold');
+  type('32',3.72,5.79,3.62,ink,'center','bold');
+  type('GB',6.22,6.33,1.39,ink,'center','bold');
+  type('HC  I',4.25,7.87,1,blue);
+  range(8,i=>{
+    const x=(i===2||i===4)?8.22:8.89,y=.58+1.26*i;
+    box(x,y,14.79-x,1.03,.18,wash(x,y,14.8,y,'#ac772a','#f0d986','#d99f46'),ink,.1);
+    line(x+.51,y+.15,14.48,y+.15,'#fff2bc',.11);
   });
 }

@@ -1,18 +1,27 @@
 # Avian Visitors · China
 
-Assemble a Raspberry Pi window station and watch a week of bird visits unfold in the style of Japanese woodblock prints. Each of the 32 species from eastern and southern China has two illustrations, one perched and one in flight.
+Assemble a Raspberry Pi window station and a framed e-ink display in two interactive woodblock prints. Each of the 32 birds from eastern and southern China has a perched and a flying pose.
 
-[Download the website ZIP](https://github.com/Anjouhhh/avian-visitors-site/releases/latest/download/avian-visitors-site.zip) · [Explore the seven parts](docs/station.png) · [See a bird postcard](docs/postcard.png)
+[I · Window station](docs/station.png) · [II · E-ink frame](docs/frame.png) · [Display cutaway](docs/display.png) · [Bird postcard](docs/postcard.png)
 
-![The assembled window station above a collage of birds from a simulated week](docs/visitors.png)
+![The assembled window station and the birds it has sent to the e-ink frame](docs/visitors.png)
 
-Select a part to inspect it. Press **Escape** to return, then **Listen** to assemble the station. Choose **ALL** to see the week's visitors. Select any bird to compare its two poses, or **Take apart** to start again.
+1. Choose **I Station** or **II E-ink frame**. Select a part or its numbered label to inspect it. Press **Escape** to return. The station has seven parts and the frame has ten.
+2. Press **Listen** from either plate. The station assembles first. The acrylic, mat and display settle into the frame. The card slides into the Pi Zero 2 W, its 40 pins seat in the display socket and the flat power lead runs through the lower backing. The two backing pieces close and the frame turns to show the last 24 hours of visits.
+3. Select **View birds** to read names and open a postcard. **1H**, **24H** and **ALL** filter the same records over an hour, a day or a week. **Pause** stops new calls. **Clear** empties the history. **Escape** closes one view at a time.
+4. **Take apart** reverses both assemblies and returns to the original plate. A new session starts with a fresh week of visits.
 
-The visits are simulated in your browser. Sound starts off. The page never requests microphone access.
+The visits and ink refresh are simulated in the browser. Sound starts off. The page never requests microphone access. Assembly takes about 18–19 seconds, or under two seconds with reduced motion enabled.
+
+## Drawing the display
+
+The frame follows the [original parts list](https://github.com/Twarner491/AvianVisitors/blob/e76211ca002666fb0eaafc96121f189af71265e6/frame/README.md) and [two-piece backing](https://github.com/Twarner491/AvianVisitors/blob/e76211ca002666fb0eaafc96121f189af71265e6/frame/hardware/BirdPicBacking.step). The [13.3-inch Inky Impression drawing](https://cdn.shopify.com/s/files/1/0174/1800/files/inky-impression-13-drawing.png?v=1781267582) and [Pi Zero 2 W dimensions](https://pip.raspberrypi.com/documents/RP-008358-DS) set the board proportions. The cutaway shows both faces of the bonded screen assembly. Its flex stays attached.
+
+The artwork is drawn locally in Canvas. Layer depths, circuit traces, adapter geometry, cable bends and refresh timing are illustrative. The browser preserves the colours of the original bird illustrations. Use the manufacturer's drawings for fabrication.
 
 ## Run locally
 
-Extract the ZIP or clone this repository. With Python 3 installed, open PowerShell in the folder containing `index.html` and start the preview.
+Use the working tree or extract the two-plate website ZIP. The original v1.0.0 release contains only the window station. With Python 3 installed, open PowerShell in the folder containing `index.html` and start the preview.
 
 ```powershell
 if (Test-Path -LiteralPath .\assets\birds\manifest.json) {
@@ -22,13 +31,13 @@ if (Test-Path -LiteralPath .\assets\birds\manifest.json) {
 }
 ```
 
-Visit [the station](http://127.0.0.1:8000/) in a recent browser. Press **Ctrl+C** to stop the server. Opening the HTML directly from the file system can block the JavaScript modules and bird manifest.
+Visit [the station](http://127.0.0.1:8000/) or [open the frame directly](http://127.0.0.1:8000/#frame) in a recent browser. Press **Ctrl+C** to stop the server. Opening the HTML directly from the file system can block the JavaScript modules and bird manifest.
 
 ## Share on a blog
 
-Use the [bird collage](docs/visitors.png) or [station diagram](docs/station.png) as a cover. Link it to this repository for the source, or to a hosted copy for the interactive experience.
+Use the [assembled pair](docs/visitors.png) or [exploded frame](docs/frame.png) as a cover. Link it to this repository for the source, or to a hosted copy for the interactive experience.
 
-To host the site, extract the release ZIP into a folder such as `/avian-visitors/` on a static web server. Keep `index.html`, `style.css`, `js/` and `assets/` together. The paths are relative and there is no build step. The first visit loads all 64 illustrations (about 44 MB), so a linked cover image keeps the blog post lighter.
+Keep `index.html`, `style.css`, `js/` and `assets/` together on a static server. The paths are relative and there is no build step. The first visit loads all 64 illustrations (about 44 MB). Once loaded, the open tab works offline.
 
 To add a link back to your blog, set `PERSONAL_SITE_URL` in [js/main.js](js/main.js). Blank links stay hidden.
 
@@ -39,7 +48,13 @@ The optional browser checks use Python 3.9+, Playwright for Python and an instal
 ```sh
 python -B qa/exercise.py
 python -B qa/cold.py
-git archive --format=zip --output=avian-visitors-site.zip HEAD index.html style.css js assets
+python -B qa/screens.py
+```
+
+To package the current working tree in PowerShell, choose an unused ZIP filename.
+
+```powershell
+Compress-Archive -Path index.html,style.css,js,assets -DestinationPath avian-visitors-site-frame.zip
 ```
 
 ## Credits

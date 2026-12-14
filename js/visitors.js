@@ -2,6 +2,9 @@ import {Collage} from './collage.js';
 import manifest from '../assets/birds/manifest.json' with {type:'json'};
 const root='assets/birds/';
 const collection=document.querySelector('#birds');
+const printView=document.querySelector('#print');
+const enlarge=document.querySelector('#enlarge');
+const fold=document.querySelector('#fold');
 const record=document.querySelector('#record');
 const tools=document.querySelector('.listen-tools');
 const windows=[...document.querySelectorAll('[data-hours]')];
@@ -39,6 +42,8 @@ export class Visitors {
     this.print=print;
     this.update=update;
     this.collage=new Collage(collection,s=>this.show(s));
+    enlarge.onclick=()=>this.zoom(true);
+    fold.onclick=()=>this.zoom(false);
     pause.onclick=()=>this.setPaused(!this.paused);
     document.querySelector('#clear').onclick=()=>{
       this.log=[];
@@ -78,16 +83,16 @@ export class Visitors {
   }
   async start(view) {
     this.active=true;
-    this.view=view;
+    this.place(view);
     record.textContent='';
-    tools.hidden=false;collection.hidden=false;
+    tools.hidden=false;enlarge.hidden=false;
     this.species=await this.assets;
     if(!this.active)return;
     this.common=[23,5,17,31].map(i=>this.species[i]);
     this.log=[];
     this.seed=Math.floor(chance()*2147483647);
     this.history(Date.now());
-    this.filter(1);this.setPaused(false);
+    this.filter(24);this.setPaused(false);
     this.latest();
   }
   latest() {
@@ -111,10 +116,28 @@ export class Visitors {
   }
   filter(hours) {
     this.hours=hours;
+    document.querySelector('#print-title em').textContent='· '+({1:'1 hour',24:'24 hours',168:'7 days'})[hours];
     for(const b of windows)b.setAttribute('aria-pressed',String(+b.dataset.hours===hours));
     this.refresh();
   }
-  resize(view){this.view=view;this.refresh()}
+  place(view) {
+    this.view=view;
+    const {scale,center:[x,y]}=view.frame;
+    const [l,t,r,b]=view.field;
+    Object.assign(enlarge.style,{left:x-115.5*scale+'px',top:y-158.75*scale+'px',
+      width:231*scale+'px',height:317.5*scale+'px'});
+    Object.assign(printView.style,{left:l+'px',top:t+'px',width:r-l+'px',height:b-t+'px'});
+  }
+  zoom(open) {
+    if(!this.active)return;
+    this.zoomed=open;
+    document.body.toggleAttribute('data-zoom',open);
+    printView.hidden=!open;
+    enlarge.setAttribute('aria-expanded',String(open));
+    (open?fold:enlarge).focus({preventScroll:true});
+    this.print();
+  }
+  resize(view){this.place(view);this.refresh()}
   refresh(newcomer) {
     if(!this.active||!this.log)return;
     const cutoff=Date.now()-this.hours*HOUR;
@@ -124,9 +147,11 @@ export class Visitors {
     this.collage.arrange(recent,this.view,this.seed,newcomer);
   }
   stop() {
+    if(this.zoomed)this.zoom(false);
     this.active=false;clearTimeout(this.timer);
+    this.postcard=null;
     this.collage.reset();record.textContent='';
-    tools.hidden=collection.hidden=true;
+    tools.hidden=enlarge.hidden=true;
   }
   async show(entry) {
     const {species,pose}=entry;
