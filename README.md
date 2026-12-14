@@ -51,6 +51,15 @@ python -B qa/cold.py
 python -B qa/screens.py
 ```
 
+Two more checks compare commits. `perf.py` reports transfer size, offline readiness, idle and listening main-thread time and assembly frame cost as JSON (median of three runs). `pixels.py` freezes time and chance, captures every canvas at fixed moments, and compares two captures pixel for pixel. Its `ssim` mode compares the illustrations of two checkouts at their display widths and DPR 1, 2 and 3.
+
+```sh
+python -B qa/perf.py --runs 3 --out perf.json
+python -B qa/pixels.py capture shots-a
+python -B qa/pixels.py compare shots-a shots-b
+python -B qa/pixels.py ssim path/to/old-checkout path/to/new-checkout
+```
+
 To package the current working tree in PowerShell, choose an unused ZIP filename.
 
 ```powershell

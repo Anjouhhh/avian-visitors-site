@@ -10,6 +10,8 @@
 !/qa/screens.py
 !/qa/exercise.py
 !/qa/cold.py
+!/qa/perf.py
+!/qa/pixels.py
 
 # Local archives, environments and editor files
 *.zip

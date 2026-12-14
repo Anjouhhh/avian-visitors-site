@@ -1,0 +1,233 @@
+"""Measure transfer, offline readiness and main-thread cost with CDP.
+
+  python qa/perf.py [--runs 3] [--out perf.json] [--only h1,h3,s1,s3] [--profile]
+
+H1  bytes on the wire (encodedDataLength) until the network goes quiet after
+    load, with the cache disabled. By then every illustration is in memory.
+H2  seconds from the document request to the last response finishing, under
+    20 Mbps down / 40 ms RTT. In v1.1.0 that response is the last PNG the
+    illustration library awaits, so this is when the library resolves.
+    Cross-check: the last illustration onload inside the page (from timeOrigin).
+H3  main-thread busy time over 10 s, untouched, open state: station and #frame.
+S1  per-frame main-thread time during the station assembly: all top-level
+    tasks between one animation frame callback and the next (p50/p95/max).
+    Also reported: the rAF callback alone and the interval between frames.
+S3  as H3, 2 s after the assembly ends, while listening.
+Each value is the median of --runs. --profile adds JS self-time and trace
+event hotspots (idle, assembly, listening); it is not used for the numbers.
+Set AVIAN_CHANNEL=shell for Playwright's bundled headless shell (no Chrome installed).
+"""
+from look import *
+import argparse, json, os, platform, statistics, time
+
+VIEW={'width':1440,'height':900}
+DOWN=20e6/8; RTT=40; QUIET=3.0; WINDOW=10.0
+SEED="""(()=>{let s=0x9e3779b9;Math.random=()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);
+t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}})()"""
+# Cross-check for H2: when the last illustration fires onload inside the page.
+ONLOAD="""(()=>{const d=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');window.__birds=[];
+Object.defineProperty(HTMLImageElement.prototype,'src',{...d,set(v){if(String(v).includes('assets/birds/'))
+this.addEventListener('load',()=>__birds.push(performance.now()),{once:true});d.set.call(this,v)}})})()"""
+TRACE=['devtools.timeline','disabled-by-default-devtools.timeline','v8.execute','toplevel']
+
+def browser(p):
+    channel=os.environ.get('AVIAN_CHANNEL','chrome')
+    return p.chromium.launch(channel=None if channel=='shell' else channel,headless=True)
+
+def open_page(b):
+    ctx=b.new_context(viewport=VIEW,device_scale_factor=1)
+    ctx.add_init_script(SEED)
+    page=ctx.new_page()
+    page.on('pageerror',lambda e:print('ERROR',e,flush=True))
+    return page,ctx.new_cdp_session(page)
+
+def throttle(cdp):
+    rule={'latency':RTT,'downloadThroughput':DOWN,'uploadThroughput':-1}
+    try:cdp.send('Network.emulateNetworkConditions',{'offline':False,**rule})
+    except Exception:
+        cdp.send('Network.emulateNetworkConditionsByRule',
+                 {'offline':False,'matchedNetworkConditions':[{'urlPattern':'',**rule}]})
+
+class Wire:
+    """Every http request of one page, from CDP Network events."""
+    def __init__(self,cdp):
+        self.sent,self.done,self.failed,self.touched={},{},[],time.monotonic()
+        cdp.on('Network.requestWillBeSent',self.send)
+        cdp.on('Network.loadingFinished',self.finish)
+        cdp.on('Network.loadingFailed',lambda e:self.failed.append(e['requestId']))
+    def send(self,e):
+        if e['request']['url'].startswith('http'):self.sent[e['requestId']]=(e['timestamp'],e['request']['url']);self.touched=time.monotonic()
+    def finish(self,e):
+        if e['requestId'] in self.sent:self.done[e['requestId']]=(e['timestamp'],e['encodedDataLength']);self.touched=time.monotonic()
+    def busy(self):return any(r not in self.done and r not in self.failed for r in self.sent)
+    def last(self):return max([t for t,_ in self.done.values()],default=0)
+
+def settle(page,wire,limit=240):
+    """Wait for load, then until nothing has been in flight for QUIET seconds."""
+    page.wait_for_load_state('load',timeout=limit*1000)
+    start=time.monotonic()
+    while time.monotonic()-start<limit:
+        page.wait_for_timeout(250)
+        if not wire.busy() and wire.done and time.monotonic()-wire.touched>=QUIET:return
+    raise TimeoutError('network never went quiet')
+
+def transfer(b):
+    page,cdp=open_page(b);page.add_init_script(ONLOAD)
+    cdp.send('Network.enable');cdp.send('Network.setCacheDisabled',{'cacheDisabled':True});throttle(cdp)
+    wire=Wire(cdp)
+    page.goto(url,wait_until='commit')
+    settle(page,wire)
+    first=min(t for t,_ in wire.sent.values())
+    kinds={}
+    for rid,(t,size) in wire.done.items():
+        u=wire.sent.get(rid,(0,''))[1]
+        if not u:continue
+        k='illustration' if '/assets/birds/' in u and not u.endswith('.json') else u.rsplit('.',1)[-1].split('?')[0] if '.' in u.rsplit('/',1)[-1] else 'html'
+        kinds[k]=kinds.get(k,0)+size
+    nav=page.evaluate("JSON.stringify(performance.getEntriesByType('navigation')[0])")
+    onload=page.evaluate("__birds")
+    out={'h1_bytes':sum(s for _,s in wire.done.values()),'h2_seconds':round(wire.last()-first,3),
+         'requests':len(wire.sent),'illustrations':sum('/assets/birds/' in u and not u.endswith('.json') for _,u in wire.sent.values()),
+         'failed':[wire.sent[r][1] for r in wire.failed if r in wire.sent],'bytes_by_kind':kinds,'load_event_seconds':round(json.loads(nav)['loadEventEnd']/1000,3),
+         'illustration_onloads':len(onload),'last_illustration_onload_seconds':round(max(onload,default=0)/1000,3)}
+    page.context.close()
+    return out
+
+def metrics(cdp):
+    return {m['name']:m['value'] for m in cdp.send('Performance.getMetrics')['metrics']}
+
+def busy(page,cdp,seconds=WINDOW):
+    a=metrics(cdp);page.wait_for_timeout(seconds*1000);z=metrics(cdp)
+    span=z['Timestamp']-a['Timestamp']
+    d={k:round((z[k]-a[k])*1000,1) for k in ['TaskDuration','ScriptDuration','LayoutDuration','RecalcStyleDuration']}
+    return {'busy_ms':d['TaskDuration'],'busy_pct':round(d['TaskDuration']/10/span,2),'script_ms':d['ScriptDuration'],
+            'layout_ms':d['LayoutDuration'],'style_ms':d['RecalcStyleDuration'],'window_s':round(span,2)}
+
+def ready(b,where='',pre=None):
+    page,cdp=open_page(b)
+    cdp.send('Network.enable');wire=Wire(cdp);cdp.send('Performance.enable')
+    if pre:pre(cdp)
+    page.goto(url+where,wait_until='commit');settle(page,wire)
+    page.wait_for_timeout(1000)
+    assert page.locator('body').get_attribute('data-mode')=='open'
+    assert page.locator('body').get_attribute('data-plate')==('frame' if where=='#frame' else 'station')
+    return page,cdp
+
+def idle(b,where):
+    page,cdp=ready(b,where);out=busy(page,cdp);page.context.close();return out
+
+def assemble(page):
+    page.locator('#listen').click()
+    page.wait_for_selector('body[data-mode=listening]',timeout=60000)
+
+class Tracer:
+    def __init__(self,cdp):
+        self.cdp,self.events,self.complete=cdp,[],False
+        cdp.on('Tracing.dataCollected',lambda e:self.events.extend(e['value']))
+        cdp.on('Tracing.tracingComplete',lambda e:setattr(self,'complete',True))
+    def start(self):
+        self.cdp.send('Tracing.start',{'transferMode':'ReportEvents',
+            'traceConfig':{'includedCategories':TRACE,'recordMode':'recordAsMuchAsPossible'}})
+    def stop(self,page):
+        self.cdp.send('Tracing.end')
+        while not self.complete:page.wait_for_timeout(100)
+        return self.main()
+    def main(self):
+        names={(e['pid'],e['tid']) for e in self.events if e.get('ph')=='M' and e.get('name')=='thread_name' and e['args'].get('name')=='CrRendererMain'}
+        count=lambda k:sum(1 for e in self.events if (e['pid'],e.get('tid'))==k and e.get('name')=='FireAnimationFrame')
+        key=max(names,key=count)
+        return [e for e in self.events if (e['pid'],e.get('tid'))==key and e.get('ph')=='X' and 'dur' in e]
+
+def per_frame(events,starts):
+    """Main-thread busy ms in each [frame i, frame i+1), from the union of top-level tasks."""
+    spans=sorted((e['ts'],e['ts']+e['dur']) for e in events if e['name'] in ('RunTask','ThreadControllerImpl::RunTask'))
+    merged=[]
+    for a,b in spans:
+        if merged and a<=merged[-1][1]:merged[-1][1]=max(merged[-1][1],b)
+        else:merged.append([a,b])
+    out=[];j=0
+    for lo,hi in zip(starts,starts[1:]):
+        while j<len(merged) and merged[j][1]<=lo:j+=1
+        k,total=j,0
+        while k<len(merged) and merged[k][0]<hi:
+            total+=min(hi,merged[k][1])-max(lo,merged[k][0]);k+=1
+        out.append(total/1000)
+    return out
+
+def percentile(values,q):
+    values=sorted(values);return values[min(len(values)-1,int(round(q*(len(values)-1))))]
+
+def frames(b):
+    page,cdp=ready(b);tracer=Tracer(cdp)
+    tracer.start();a=metrics(cdp);t=time.monotonic()
+    assemble(page)
+    z=metrics(cdp);wall=time.monotonic()-t;events=tracer.stop(page)
+    fires=sorted((e['ts'],e['dur']/1000) for e in events if e['name']=='FireAnimationFrame')
+    rafs=[d for _,d in fires]
+    starts=[t for t,_ in fires]
+    work=per_frame(events,starts)
+    gaps=[(b-a)/1000 for a,b in zip(starts,starts[1:])]
+    span=z['Timestamp']-a['Timestamp']
+    r=lambda v:round(v,3)
+    out={'frames':len(rafs),'fps':round(len(rafs)/span,1),
+         'frame_busy_p50_ms':r(percentile(work,.5)),'frame_busy_p95_ms':r(percentile(work,.95)),'frame_busy_max_ms':r(max(work)),
+         'raf_p50_ms':r(percentile(rafs,.5)),'raf_p95_ms':r(percentile(rafs,.95)),'raf_max_ms':r(max(rafs)),
+         'interval_p50_ms':r(percentile(gaps,.5)),'interval_p95_ms':r(percentile(gaps,.95)),'over_16ms':sum(w>16.7 for w in work),
+         'busy_ms':round((z['TaskDuration']-a['TaskDuration'])*1000,1),'span_s':round(span,2)}
+    page.context.close();return out
+
+def listening(b):
+    page,cdp=ready(b);assemble(page);page.wait_for_timeout(2000)
+    out=busy(page,cdp);page.context.close();return out
+
+def hotspots(b):
+    """Where idle, assembly and listening time goes: JS self time and trace events."""
+    def run(label,where,act):
+        page,cdp=ready(b,where);tracer=Tracer(cdp)
+        cdp.send('Profiler.enable');cdp.send('Profiler.setSamplingInterval',{'interval':200})
+        if label=='listening':assemble(page);page.wait_for_timeout(2000)
+        cdp.send('Profiler.start');tracer.start()
+        act(page)
+        profile=cdp.send('Profiler.stop')['profile'];events=tracer.stop(page);page.context.close()
+        nodes={n['id']:n['callFrame'] for n in profile['nodes']};self_ms={}
+        for sid,dt in zip(profile['samples'],profile['timeDeltas']):
+            f=nodes[sid];k=f"{f['functionName'] or '(anonymous)'} {f['url'].rsplit('/',1)[-1]}:{f['lineNumber']+1}" if f['url'] else f['functionName']
+            self_ms[k]=self_ms.get(k,0)+dt/1000
+        for k in ['(idle)','(program)','(root)']:self_ms.pop(k,None)
+        totals={}
+        for e in events:totals[e['name']]=totals.get(e['name'],0)+e['dur']/1000
+        top=lambda d,n:[[k,round(v,1)] for k,v in sorted(d.items(),key=lambda kv:-kv[1])[:n]]
+        return {'js_self_ms':top(self_ms,12),'trace_inclusive_ms':top(totals,15)}
+    wait=lambda page:page.wait_for_timeout(WINDOW*1000)
+    return {'idle_station':run('idle','',wait),'idle_frame':run('idle','#frame',wait),
+            'assembly':run('assembly','',assemble),'listening':run('listening','',wait)}
+
+TASKS={'h1':lambda b:transfer(b),'h3':lambda b:{'station':idle(b,''),'frame':idle(b,'#frame')},
+       's1':frames,'s3':listening}
+
+def median(runs):
+    """Median of every number across runs, keeping the structure of the first."""
+    head=runs[0]
+    if isinstance(head,dict):return {k:median([r[k] for r in runs]) for k in head}
+    if isinstance(head,(int,float)) and not isinstance(head,bool):return statistics.median(runs)
+    return head
+
+if __name__=='__main__':
+    ap=argparse.ArgumentParser()
+    ap.add_argument('--runs',type=int,default=3);ap.add_argument('--out')
+    ap.add_argument('--only',default='h1,h3,s1,s3');ap.add_argument('--profile',action='store_true')
+    args=ap.parse_args()
+    result={'when':time.strftime('%Y-%m-%dT%H:%M:%S%z'),'platform':platform.platform(),'cpu':platform.processor() or os.cpu_count(),
+            'throttle':{'down_mbps':20,'rtt_ms':RTT},'viewport':VIEW,'dpr':1,'runs':args.runs,'median':{},'samples':{}}
+    with sync_playwright() as p:
+        b=browser(p);result['browser']=b.version
+        for task in args.only.split(','):
+            samples=[]
+            for i in range(args.runs):
+                samples.append(TASKS[task](b));print(task,i+1,json.dumps(samples[-1]),flush=True)
+            result['samples'][task]=samples;result['median'][task]=median(samples)
+        if args.profile:result['hotspots']=hotspots(b)
+        b.close()
+    text=json.dumps(result,indent=1,ensure_ascii=False)
+    if args.out:open(args.out,'w',encoding='utf-8').write(text)
+    print(json.dumps(result['median'],indent=1))
