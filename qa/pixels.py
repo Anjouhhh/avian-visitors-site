@@ -151,7 +151,9 @@ SSIM="""async ([a,b,width,dpr,paper])=>{
 def poses(root):
     root=Path(root)/'assets'/'birds'
     m=json.loads((root/'manifest.json').read_text(encoding='utf-8'))
-    return [(s['common_name'],i,root/pose['file']) for s in m['species'] for i,pose in enumerate(s['poses'])]
+    # What the page shows: the AVIF web copy where the checkout has one, else the PNG.
+    web=lambda f:f.with_suffix('.avif') if f.with_suffix('.avif').exists() else f
+    return [(s['common_name'],i,web(root/pose['file'])) for s in m['species'] for i,pose in enumerate(s['poses'])]
 
 def mime(path):
     kind={'.png':'png','.webp':'webp','.avif':'avif','.jpg':'jpeg','.jpeg':'jpeg'}[path.suffix.lower()]

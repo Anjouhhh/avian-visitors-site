@@ -12,24 +12,32 @@ const pause=document.querySelector('#pause');
 const popup=document.querySelector('#postcard');
 const HOUR=3600000;
 
-// Detached sources keep the local files available to a disconnected tab.
-// The browser counts these reads as part of page load. Only the visible
-// prints request a decode or an alpha map. Limit the file-server queue.
+// Detached sources keep the files available to a disconnected tab. The
+// browser counts these reads as part of page load. Only the visible prints
+// request a decode. Each pose loads its AVIF web copy, or the source PNG
+// where AVIF does not decode. All requests start at once: Pages multiplexes
+// them over HTTP/2 and a local server gets the browser's per-host limit.
+// previews.webp holds the 148 px collage stencils, eight to a row in
+// manifest order (tools/birds.py).
+const load=(image,src,fallback)=>new Promise((resolve,reject)=>{
+  image.onload=resolve;
+  image.onerror=fallback?()=>{image.onerror=reject;image.src=fallback}:reject;
+  image.src=src;
+});
 async function library() {
   const species=manifest.species.map((s,id)=>({...s,id}));
-  const queue=species.flatMap(s=>s.poses);
-  async function fill() {
-    while(queue.length) {
-      const pose=queue.shift();
+  const poses=species.flatMap(s=>s.poses), sheet=new Image();
+  await Promise.all([
+    load(sheet,root+'previews.webp').then(()=>poses.forEach((pose,i)=>{
+      pose.stencil={sheet,x:148*(i%8),y:148*Math.floor(i/8)};
+    }),()=>{}),
+    ...poses.map(pose=>{
       const source=pose.source=new Image();
       source.decoding='async';source.fetchPriority='low';
-      await new Promise((resolve,reject)=>{
-        source.onload=resolve;source.onerror=reject;
-        source.src=root+pose.file;
-      });
-    }
-  }
-  await Promise.all([fill(),fill(),fill()]);
+      return load(source,root+pose.file.replace(/\.png$/,'.avif'),root+pose.file);
+    })
+  ]);
+  performance.mark('birds-ready');
   return species;
 }
 const chance=()=>Math.random();

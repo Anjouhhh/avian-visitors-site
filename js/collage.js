@@ -8,7 +8,10 @@ async function thumbnail(pose) {
     const promise=pose.source.decode().then(async ()=>{
       const source=pose.source;
       const w=source.width,h=source.height,r=148/Math.max(w,h);
-      const preview=await createImageBitmap(source,{resizeWidth:Math.round(w*r),resizeHeight:Math.round(h*r),resizeQuality:'high'});
+      const width=Math.round(w*r),height=Math.round(h*r),stencil=pose.stencil;
+      // The stored stencil is this same resize, made by Chrome from the source PNG.
+      const preview=stencil?await createImageBitmap(stencil.sheet,stencil.x,stencil.y,width,height):
+        await createImageBitmap(source,{resizeWidth:width,resizeHeight:height,resizeQuality:'high'});
       return {preview,aspect:w/h};
     });
     previews.set(pose,promise);
