@@ -12,6 +12,7 @@
 !/qa/cold.py
 !/qa/perf.py
 !/qa/pixels.py
+!/qa/backend.py
 
 # Local archives, environments and editor files
 *.zip

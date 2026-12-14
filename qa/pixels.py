@@ -9,10 +9,10 @@
 Capture runs with a paused fake clock (Playwright clock: Date, timers, rAF, performance.now)
 and a seeded Math.random, so two captures of one commit are identical. Image loading
 and decoding stay real; each step waits for the network and decoding to finish.
-Set AVIAN_CHANNEL=shell for Playwright's bundled headless shell (no Chrome installed).
+The browser and renderer come from qa/backend.py (AVIAN_BACKEND, default gpu).
 """
 from look import *
-import argparse, base64, json, os
+import argparse, base64, hashlib, json, os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -27,9 +27,7 @@ FRAME=[('open',None,600),('asm-00400','listen',400),('asm-03000',None,2600),('as
        ('listening',None,10000),('arrival',None,6500)]
 WIDTHS=[148,258,430]; DPRS=[1,2,3]; PAPER='#f2eadb'
 
-def browser(p):
-    channel=os.environ.get('AVIAN_CHANNEL','chrome')
-    return p.chromium.launch(channel=None if channel=='shell' else channel,headless=True)
+browser=connect
 
 def calm(page):
     """Let real loads and decodes finish, then flush one frame of fake time."""
@@ -55,15 +53,33 @@ def snapshot(page,folder,label):
     (folder/f'{label}.layout.json').write_text(json.dumps(layout,indent=1,ensure_ascii=False),encoding='utf-8')
     page.screenshot(path=str(folder/f'{label}.screen.png'),animations='disabled',caret='hide')
 
+def env_id(folder):
+    meta=json.loads((Path(folder)/'capture.meta.json').read_text(encoding='utf-8'))
+    return meta.get('env',{}).get('id') or 'legacy-'+meta.get('channel','?'), meta
+
+def source():
+    """Hash of the page as served: every tracked file outside qa/, as it is on disk now."""
+    h=hashlib.sha256()
+    for name in sorted(git('ls-files','--',':!qa').splitlines()):
+        if Path(name).is_file():h.update(name.encode()+b'\0'+Path(name).read_bytes())
+    return h.hexdigest()[:16]
+
 def capture(out):
+    """Resumable and cached: a finished sequence leaves a .done marker and is kept while the page
+    (source hash) and the renderer stay the same. A folder of another page or renderer is refused."""
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as p:
         b=browser(p)
-        meta={'browser':b.version,'channel':os.environ.get('AVIAN_CHANNEL','chrome'),'commit':git('rev-parse','HEAD'),
-              'dirty':bool(git('status','--porcelain','--untracked-files=no')),'start':START.isoformat()}
+        meta={'env':dict(ENV),'commit':git('rev-parse','HEAD'),'source':source(),'start':START.isoformat()}
+        if (out/'capture.meta.json').exists():
+            had,old=env_id(out)
+            if (had,old.get('source'))!=(ENV['id'],meta['source']):
+                raise SystemExit(f"{out} holds page {old.get('source')} on {had}, not {meta['source']} on {ENV['id']}")
         (out/'capture.meta.json').write_text(json.dumps(meta,indent=1),encoding='utf-8')
         for size,dpr in SIZES:
             for plate,steps in [('station',STATION),('frame',FRAME)]:
+                done=out/f'{size}@{dpr}.{plate}.done'
+                if done.exists():print('kept',done.stem,flush=True);continue
                 ctx=b.new_context(viewport=viewport(size),device_scale_factor=dpr,
                                   timezone_id='Asia/Shanghai',locale='en-GB',reduced_motion='no-preference')
                 ctx.add_init_script(SEED)
@@ -81,14 +97,14 @@ def capture(out):
                     page.clock.run_for(ms);calm(page)
                     snapshot(page,out,f'{size}@{dpr}.{plate}.{label}')
                     print(size,dpr,plate,label,page.locator('body').get_attribute('data-mode'),flush=True)
-                ctx.close()
+                ctx.close();done.write_text('')
         b.close()
 
 COMPARE="""async ([a,b])=>{
   const load=src=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src});
   const [x,y]=await Promise.all([load(a),load(b)]);
   if(x.width!==y.width||x.height!==y.height)return {size:[x.width,x.height,y.width,y.height]};
-  const read=i=>{const c=new OffscreenCanvas(i.width,i.height).getContext('2d');
+  const read=i=>{const c=new OffscreenCanvas(i.width,i.height).getContext('2d',{willReadFrequently:true});   // CPU canvas: exact on any backend
     c.drawImage(i,0,0);return c.getImageData(0,0,i.width,i.height).data};
   const p=read(x),q=read(y);let diff=0,worst=0;
   for(let k=0;k<p.length;k+=4){let d=0;for(let c=0;c<4;c++)d=Math.max(d,Math.abs(p[k+c]-q[k+c]));
@@ -100,6 +116,11 @@ def uri(path):return 'data:image/png;base64,'+base64.b64encode(Path(path).read_b
 
 def compare(a,b):
     a,b=Path(a),Path(b);bad=0
+    ea,eb=env_id(a)[0],env_id(b)[0]
+    if ea!=eb:print('FAIL captures from different renderers:',ea,'vs',eb);return 1
+    if not ea.startswith('software'):
+        print('NOTE gpu captures are fast QA: GPU canvas pixels can differ between runs.',
+              'Pixel-perfect acceptance compares AVIAN_BACKEND=software captures.')
     kept=lambda d:{f.name for f in d.iterdir() if f.name.endswith(('.png','.layout.json'))}
     names=sorted(kept(a)|kept(b))
     assert names,'nothing to compare'
@@ -124,7 +145,7 @@ SSIM="""async ([a,b,width,dpr,paper])=>{
   const [x,y]=await Promise.all([load(a),load(b)]);
   if(Math.abs(x.width/x.height-y.width/y.height)>.01)return {W:0,H:0,ssim:0,aspect:[x.width,x.height,y.width,y.height]};
   const W=Math.round(width*dpr),H=Math.round(W*x.height/x.width);
-  const pixels=i=>{const c=new OffscreenCanvas(W,H).getContext('2d');
+  const pixels=i=>{const c=new OffscreenCanvas(W,H).getContext('2d',{willReadFrequently:true});
     c.fillStyle=paper;c.fillRect(0,0,W,H);c.imageSmoothingQuality='high';c.drawImage(i,0,0,W,H);
     return c.getImageData(0,0,W,H).data};
   const channel=(d,w)=>{const out=new Float32Array(W*H);

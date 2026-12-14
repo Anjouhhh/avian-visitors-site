@@ -43,7 +43,12 @@ To add a link back to your blog, set `PERSONAL_SITE_URL` in [js/main.js](js/main
 
 ## Check and package the source
 
-The optional browser checks use Python 3.9+, Playwright for Python and an installed copy of Google Chrome. Run them from the repository root.
+The optional browser checks use Python 3.9+ and Playwright for Python. Run them from the repository root. Every check launches its browser through [qa/backend.py](qa/backend.py):
+
+- `AVIAN_BACKEND=gpu` (default): Playwright's Chromium in headless mode on the Windows GPU (ANGLE, D3D11). It is for fast functional checks. From WSL, run `python qa/backend.py setup` once.
+- `AVIAN_BACKEND=software`: Playwright's headless shell with SwiftShader. Pixel comparisons and performance numbers use this backend, because GPU canvas pixels differ slightly from run to run. On Linux the site's fonts (Baskerville Old Face, Consolas, Georgia) must be under `$XDG_DATA_HOME/fonts`.
+
+A launch fails if the environment differs from the one pinned. `python qa/backend.py check` prints what it found.
 
 ```sh
 python -B qa/exercise.py
