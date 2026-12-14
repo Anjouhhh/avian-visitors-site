@@ -55,16 +55,25 @@ function stencil(item,diameter,font,unit,stride,variation) {
 }
 
 function pack(entries,seed,W,H,size,font,unit) {
-  const field=new Uint8Array(W*H), placed=[];
+  const field=new Uint8Array(W*H), tried=new Uint8Array(W*H), placed=[];
   const rng=random(seed);
   let mass=0,sumX=0,sumY=0;
   for(const item of entries) {
     const s=stencil(item,size,font,unit,W,.87+rng()*.17);
     const {width,height,solid,area}=s;
+    // Probe a spread of the mask first: a clash is usually found within a
+    // few addresses. The order does not change which places are free.
+    const probe=[];
+    for(let k=0;k<16;k++)for(let i=k;i<solid.length;i+=16)probe.push(solid[i]);
+    // Neighbouring steps of a ring often round to the same cell. The field
+    // does not change during one search, so a cell needs only one test.
+    tried.fill(0);
     const free=(x,y)=>{
       if(x<1||y<1||x+width>=W||y+height>=H)return false;
       const start=y*W+x;
-      for(const address of solid)if(field[start+address])return false;
+      if(tried[start])return false;
+      tried[start]=1;
+      for(const address of probe)if(field[start+address])return false;
       return true;
     };
     // Rings are centred between the centre of mass and the page centre.
@@ -85,7 +94,7 @@ function pack(entries,seed,W,H,size,font,unit) {
     if(!found)return null;
     for(const address of solid) {
       const n=y*W+x+address;
-      for(const row of [n-W,n,n+W])field.fill(1,row-1,row+2);
+      field.fill(1,n-W-1,n-W+2);field.fill(1,n-1,n+2);field.fill(1,n+W-1,n+W+2);
     }
     sumX+=area*(x+width/2);sumY+=area*(y+height/2);mass+=area;
     placed.push({...s,x,y});
