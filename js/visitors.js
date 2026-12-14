@@ -1,5 +1,5 @@
 import {Collage} from './collage.js';
-import manifest from '../assets/birds/manifest.json' with {type:'json'};
+import birds from '../assets/birds/web/birds.json' with {type:'json'};
 const root='assets/birds/';
 const collection=document.querySelector('#birds');
 const printView=document.querySelector('#print');
@@ -12,24 +12,30 @@ const pause=document.querySelector('#pause');
 const popup=document.querySelector('#postcard');
 const HOUR=3600000;
 
-// Detached sources keep the local files available to a disconnected tab.
-// The browser counts these reads as part of page load. Only the visible
-// prints request a decode or an alpha map. Limit the file-server queue.
+// Detached sources keep the files available to a disconnected tab. The
+// browser counts these reads as part of page load. Only the visible prints
+// request a decode. Each pose loads its AVIF web copy (tools/birds.py), or
+// the source PNG where AVIF does not decode. All requests start at once:
+// GitHub Pages multiplexes them over HTTP/2 and a local server gets the
+// browser's six connections per host.
+function load(image,src,fallback) {
+  return new Promise((resolve,reject)=>{
+    image.onload=resolve;
+    image.onerror=fallback?()=>{image.onerror=reject;image.src=fallback}:reject;
+    image.src=src;
+  });
+}
 async function library() {
-  const species=manifest.species.map((s,id)=>({...s,id}));
-  const queue=species.flatMap(s=>s.poses);
-  async function fill() {
-    while(queue.length) {
-      const pose=queue.shift();
-      const source=pose.source=new Image();
-      source.decoding='async';source.fetchPriority='low';
-      await new Promise((resolve,reject)=>{
-        source.onload=resolve;source.onerror=reject;
-        source.src=root+pose.file;
-      });
-    }
-  }
-  await Promise.all([fill(),fill(),fill()]);
+  const species=birds.species.map((s,id)=>({...s,id}));
+  const poses=species.flatMap(s=>s.poses), masks=new Image();
+  await Promise.all([load(masks,root+'web/masks.webp'),...poses.map((pose,i)=>{
+    // masks.webp holds the 148 px collage masks, eight to a row.
+    pose.mask={sheet:masks,x:148*(i%8),y:148*Math.floor(i/8)};
+    const source=pose.source=new Image();
+    source.decoding='async';source.fetchPriority='low';
+    return load(source,root+'web/'+pose.file+'.avif',root+'illustrations/'+pose.file+'.png');
+  })]);
+  performance.mark('birds-ready');
   return species;
 }
 const chance=()=>Math.random();

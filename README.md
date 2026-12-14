@@ -17,7 +17,7 @@ The visits and ink refresh are simulated in the browser. Sound starts off. The p
 
 The frame follows the [original parts list](https://github.com/Twarner491/AvianVisitors/blob/e76211ca002666fb0eaafc96121f189af71265e6/frame/README.md) and [two-piece backing](https://github.com/Twarner491/AvianVisitors/blob/e76211ca002666fb0eaafc96121f189af71265e6/frame/hardware/BirdPicBacking.step). The [13.3-inch Inky Impression drawing](https://cdn.shopify.com/s/files/1/0174/1800/files/inky-impression-13-drawing.png?v=1781267582) and [Pi Zero 2 W dimensions](https://pip.raspberrypi.com/documents/RP-008358-DS) set the board proportions. The cutaway shows both faces of the bonded screen assembly. Its flex stays attached.
 
-The artwork is drawn locally in Canvas. Layer depths, circuit traces, adapter geometry, cable bends and refresh timing are illustrative. The browser preserves the colours of the original bird illustrations. Use the manufacturer's drawings for fabrication.
+The artwork is drawn locally in Canvas. Layer depths, circuit traces, adapter geometry, cable bends and refresh timing are illustrative. The page shows AVIF copies of the original bird illustrations. Each copy scores SSIM 0.98 or better against its PNG at every size the page uses (see [assets/birds/README.md](assets/birds/README.md#web-copies)). Use the manufacturer's drawings for fabrication.
 
 ## Run locally
 
@@ -37,7 +37,7 @@ Visit [the station](http://127.0.0.1:8000/) or [open the frame directly](http://
 
 Use the [assembled pair](docs/visitors.png) or [exploded frame](docs/frame.png) as a cover. Link it to this repository for the source, or to a hosted copy for the interactive experience.
 
-Keep `index.html`, `style.css`, `js/` and `assets/` together on a static server. The paths are relative and there is no build step. The first visit loads all 64 illustrations (about 44 MB). Once loaded, the open tab works offline.
+Keep `index.html`, `style.css`, `js/` and `assets/` together on a static server. The paths are relative and there is no build step. The first visit loads all 64 illustrations as AVIF (about 3 MB). A browser that cannot decode AVIF loads the source PNGs instead (about 44 MB). Once loaded, the open tab works offline.
 
 To add a link back to your blog, set `PERSONAL_SITE_URL` in [js/main.js](js/main.js). Blank links stay hidden.
 
@@ -63,6 +63,12 @@ python -B qa/perf.py --runs 3 --out perf.json
 python -B qa/pixels.py capture shots-a
 python -B qa/pixels.py compare shots-a shots-b
 python -B qa/pixels.py ssim path/to/old-checkout path/to/new-checkout
+```
+
+After changing an illustration, remake the web copies. `tools/birds.py search` needs Pillow 11.3 or later and the software backend. It finds the lowest AVIF quality for each image that keeps SSIM at or above 0.9805, saves the qualities to `tools/birds-quality.json`, and rewrites `assets/birds/web/`. Run without `search`, it re-encodes with the saved qualities.
+
+```sh
+AVIAN_BACKEND=software python -B tools/birds.py search
 ```
 
 To package the current working tree in PowerShell, choose an unused ZIP filename.

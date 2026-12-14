@@ -83,6 +83,8 @@ def settle(page,wire,limit=240):
         if not wire.busy() and wire.done and time.monotonic()-wire.touched>=QUIET:return
     raise TimeoutError('network never went quiet')
 
+def illustration(u):return '/assets/birds/' in u and u.endswith(('.png','.avif'))
+
 def transfer(b):
     page,cdp=open_page(b);page.add_init_script(ONLOAD)
     cdp.send('Network.enable');cdp.send('Network.setCacheDisabled',{'cacheDisabled':True});throttle(cdp)
@@ -94,7 +96,7 @@ def transfer(b):
     for rid,(t,size) in wire.done.items():
         u=wire.sent.get(rid,(0,''))[1]
         if not u:continue
-        k='illustration' if '/assets/birds/' in u and not u.endswith('.json') else u.rsplit('.',1)[-1].split('?')[0] if '.' in u.rsplit('/',1)[-1] else 'html'
+        k='illustration' if illustration(u) else u.rsplit('.',1)[-1].split('?')[0] if '.' in u.rsplit('/',1)[-1] else 'html'
         kinds[k]=kinds.get(k,0)+size
     nav=page.evaluate("JSON.stringify(performance.getEntriesByType('navigation')[0])")
     onload=page.evaluate("__birds")
@@ -103,7 +105,7 @@ def transfer(b):
     out={'h1_bytes':sum(s for _,s in wire.done.values()),'h2_seconds':round(ready/1000,3),
          'h2_signal':'birds-ready mark' if mark is not None else 'last illustration onload',
          'last_response_seconds':round(wire.last()-first,3),
-         'requests':len(wire.sent),'illustrations':sum('/assets/birds/' in u and not u.endswith('.json') for _,u in wire.sent.values()),
+         'requests':len(wire.sent),'illustrations':sum(illustration(u) for _,u in wire.sent.values()),
          'failed':[wire.sent[r][1] for r in wire.failed if r in wire.sent],'bytes_by_kind':kinds,'load_event_seconds':round(json.loads(nav)['loadEventEnd']/1000,3),
          'illustration_onloads':len(onload),'last_illustration_onload_seconds':round(max(onload,default=0)/1000,3)}
     page.context.close()

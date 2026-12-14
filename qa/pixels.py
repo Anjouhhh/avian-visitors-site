@@ -3,8 +3,9 @@
   python qa/pixels.py capture DIR      canvases, layout and screenshots at fixed moments
   python qa/pixels.py compare A B      every canvas pixel and layout entry must match
   python qa/pixels.py ssim OLD NEW [--sheet out.png] [--out ssim.json]
-                                       illustrations of two checkouts, paired by manifest
-                                       order, at the widths they are shown and DPR 1/2/3
+                                       illustrations of two checkouts as each page shows them
+                                       (web copies when present), paired by manifest order,
+                                       at the widths they are shown and DPR 1/2/3
 
 Capture runs with a paused fake clock (Playwright clock: Date, timers, rAF, performance.now)
 and a seeded Math.random, so two captures of one commit are identical. Image loading
@@ -174,6 +175,11 @@ def poses(root):
     m=json.loads((root/'manifest.json').read_text(encoding='utf-8'))
     return [(s['common_name'],i,root/pose['file']) for s in m['species'] for i,pose in enumerate(s['poses'])]
 
+def shown(root,path):
+    """The file the page shows: its web copy when the checkout has them (tools/birds.py)."""
+    web=Path(root)/'assets'/'birds'/'web'
+    return web/(path.stem+'.avif') if (web/'birds.json').exists() else path
+
 def mime(path):
     kind={'.png':'png','.webp':'webp','.avif':'avif','.jpg':'jpeg','.jpeg':'jpeg'}[path.suffix.lower()]
     return f'data:image/{kind};base64,'+base64.b64encode(path.read_bytes()).decode()
@@ -189,17 +195,18 @@ def ssim(old,new,sheet=None,widths=WIDTHS,dprs=DPRS):
             page=br.new_page()   # a fresh page per bird keeps the renderer's memory small
             for w in widths:
                 for d in dprs:
-                    r=page.evaluate(SSIM,[mime(x),mime(y),w,d,PAPER])
+                    u,v=shown(old,x),shown(new,y)
+                    r=page.evaluate(SSIM,[mime(u),mime(v),w,d,PAPER])
                     rows.append({'bird':name,'pose':i,'width':w,'dpr':d,'ssim':round(r['ssim'],5),
                                  'channels':{k:round(v,5) for k,v in r.get('parts',{}).items()},
-                                 'old_bytes':x.stat().st_size,'new_bytes':y.stat().st_size})
+                                 'old_file':u.name,'new_file':v.name,'old_bytes':u.stat().st_size,'new_bytes':v.stat().st_size})
             print(name,i,min(r['ssim'] for r in rows[-len(widths)*len(dprs):]),flush=True)
-        if sheet:side_by_side(page,a,b,rows,sheet)
+        if sheet:side_by_side(page,[(n,i,shown(old,x)) for n,i,x in a],[(n,i,shown(new,y)) for n,i,y in b],rows,sheet)
         br.close()
     worst=min(rows,key=lambda r:r['ssim'])
     summary={'pairs':len(a),'min_ssim':worst['ssim'],'worst':worst,
              'by_width_dpr':{f'{w}@{d}':min(r['ssim'] for r in rows if r['width']==w and r['dpr']==d) for w in widths for d in dprs},
-             'old_bytes':sum(x.stat().st_size for *_,x in a),'new_bytes':sum(y.stat().st_size for *_,y in b),
+             'old_bytes':sum(shown(old,x).stat().st_size for *_,x in a),'new_bytes':sum(shown(new,y).stat().st_size for *_,y in b),
              'pass_0.98':worst['ssim']>=.98}
     print(json.dumps(summary,indent=1,ensure_ascii=False))
     return summary,rows
