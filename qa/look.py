@@ -1,4 +1,4 @@
-import sys, threading, http.server
+import os, sys, threading, http.server
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -9,7 +9,8 @@ host=http.server.ThreadingHTTPServer(('127.0.0.1',0),Local)
 threading.Thread(target=host.serve_forever,daemon=True).start()
 url=f'http://127.0.0.1:{host.server_port}/'
 def connect(p):
-    return p.chromium.launch(channel="chrome",headless=True)
+    channel=os.environ.get('AVIAN_CHANNEL','chrome')
+    return p.chromium.launch(channel=None if channel=='shell' else channel,headless=True)
 def prepare(page):
     page.on('pageerror',lambda exc:print('ERROR',exc))
     page.on('console',lambda m: print(m.type,m.text) if m.type in ['error','warning'] else None)
