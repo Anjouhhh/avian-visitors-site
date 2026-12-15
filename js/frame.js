@@ -356,8 +356,8 @@ export function drawFrame(scene,t,slide,dimension) {
     if(p.insert<.9)guide(a.storage.at(0,7.5),a.zero.at(0,-32.5),'storage','zero');
     show('storage');show('zero');
     if(p.wire<1)guide(p.port,p.plugPos,'zero','lead');
-    if(p.seat<1)cable(false);
     if(p.seat<1) {
+      cable(false);
       for(const x of [-105,105]){
         guide(a.upper.at(x,-104),a.panel.at(x,-144),'panel','upper');
         guide(a.lower.at(x,34),a.panel.at(x,144),'panel','lower');

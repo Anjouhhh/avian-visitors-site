@@ -1,6 +1,6 @@
 // Cabinet of pen, wash and orthographic drawing tools. Model units are mm.
 export const ink = '#2a2520', blue = '#2f4b6e', red = '#b83f29', paper = '#f3ebd9';
-export const X = [.8525,.274], Y = [-.5227,.447], Z = [0,-.851];
+const X = [.8525,.274], Y = [-.5227,.447], Z = [0,-.851];
 export function project(x,y,z=0) {
   return [x*X[0]+y*Y[0],x*X[1]+y*Y[1]+z*Z[1]];
 }
@@ -132,11 +132,14 @@ export function block(x,y,z,w,d,h,fill,near='#b6ab93',end='#847862',width=.25) {
 }
 
 // Draw the paper once per viewport. Irregular short fibres sit above the ink
-// like stray patches of a block that took up less pigment.
+// like stray patches of a block that took up less pigment. A 2D canvas on
+// screen is copied to the compositor on every frame of the page, so the
+// paper is drawn off screen and handed over once as a bitmap.
 export function paperSurface(canvas) {
   const scale=Math.min(devicePixelRatio,1.65);
   const w=canvas.width=Math.ceil(innerWidth*scale),h=canvas.height=Math.ceil(innerHeight*scale);
-  const ctx=canvas.getContext('2d'), rand=random(234051);
+  const sheet=typeof OffscreenCanvas==='function'?new OffscreenCanvas(w,h):canvas;
+  const ctx=sheet.getContext('2d'), rand=random(234051);
   const pixels=ctx.createImageData(w,h), data=pixels.data;
   // Value-noise lattices; the per-column cell and fraction are computed once, a row of each field per y.
   const fields=[13,44,170].map(s=>{
@@ -176,4 +179,5 @@ export function paperSurface(canvas) {
     ctx.quadraticCurveTo(x+Math.cos(t)*len*.52+rand(),y+Math.sin(t)*len*.52-1,x+Math.cos(t)*len,y+Math.sin(t)*len);
     ctx.stroke();
   });
+  if(sheet!==canvas)canvas.getContext('bitmaprenderer').transferFromImageBitmap(sheet.transferToImageBitmap());
 }

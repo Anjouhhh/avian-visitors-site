@@ -56,7 +56,7 @@ export function layout(w,h) {
   const finalScale=upright?Math.min((w-2*margin)/202,(h-(small?190:150))/427):
     Math.min((w-206)/311,h/288);
   const final=[upright?w*.457:w*.525, upright?(small?83:98)+finalScale*102:Math.max(h*.313,91+finalScale*58)];
-  return {w,h,home,y,s,finalScale,final,upright,small,short,spread};
+  return {w,h,home,s,finalScale,final,upright,small,short,spread};
 }
 
 // All component origins are expressed in the same projected millimetres.
@@ -91,7 +91,7 @@ export function pose(view,time,reduced,hover,parallax) {
   const cradle=between(u?[103,-208]:[122+spread,-144],hoodRest,shift);
   const hood=add(cradle,offset('hood',1.29));
   const mic=add(add(cradle,[-5.7,mix(u?80:75,9.5,tuck)]),offset('mic',1));
-  return {time, insert,connect,lower,close,tuck,power,push,shift,follow,scale,center,
-    base,board,lid,slot,card,usb,aGap,a,powerPort,cGap,c,notch,plugTail,exit,powerUnit,coil,hood,mic,
+  return {time, insert,connect,lower,close,tuck,power,push,scale,center,
+    base,board,lid,slot,card,usb,aGap,a,powerPort,cGap,c,plugTail,exit,powerUnit,coil,hood,mic,
     powerTail:add(c,powerEnd),upright:u};
 }

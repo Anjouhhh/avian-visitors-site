@@ -13,12 +13,12 @@ const sources={
   mic:[capsule,-11,-20,25,47],hood:[hoodBack,-24,-47,49,92],arch:[hoodFace,-24,-47,49,92],
   power:[brick,-36,-40,72,82]
 };
-// Rasterize reusable vector layers at or above their display resolution.
-// Keep alpha maps for hit testing, so an invisible corner never steals a click.
-const cache=new Map();
 function trace(f,t) {
   return Math.sin(f*83-t)*Math.sin(f*27+t*.51)*Math.sin(Math.PI*f)*15 + Math.sin(f*162+t)*2;
 }
+// Rasterize reusable vector layers at or above their display resolution.
+// Keep alpha maps for hit testing, so an invisible corner never steals a click.
+const cache=new Map();
 function print(name,resolution) {
   const [draw,x,y,w,h]=sources[name];
   let item=cache.get(name);
@@ -359,9 +359,8 @@ export class Scene {
   wave(now) {
     this.traceAt=now;
     const p=this.current;
-    this.wireless.removeAttribute('d');
     if(p.push<.7){
-      this.trace.removeAttribute('d');
+      this.trace.removeAttribute('d');this.wireless.removeAttribute('d');
       return;
     }
     const [x,y]=this.xy(add(p.hood,[23,8]));
@@ -384,9 +383,11 @@ export class Scene {
       const end=upright?[frame.center[0]+frame.scale*77,frame.center[1]-158.75*frame.scale]:
         [frame.center[0]-115.5*frame.scale,frame.center[1]-24*frame.scale];
       const mid=between(start,end,.5);
-      this.wireless.setAttribute('d','M'+start+' Q'+[end[0],mid[1]]+' '+end);
+      // While listening the link stays still and only its dashes move.
+      const link='M'+start+' Q'+[end[0],mid[1]]+' '+end;
+      if(this.wireless.getAttribute('d')!==link)this.wireless.setAttribute('d',link);
       this.wireless.style.strokeDashoffset=this.reduced||this.paused?'0':String(-now*.018%6);
-    }
+    }else this.wireless.removeAttribute('d');
   }
   annotations(p,v) {
     const {w,small,upright}=v;
@@ -425,7 +426,7 @@ export class Scene {
     };
     switch(key) {
       case 'board': footprint(0,0,0,85,56);break;
-      case 'base': footprint(-71.4,-34.3,0,142.8,68.6);break;
+      case 'base':
       case 'lid': footprint(-71.4,-34.3,0,142.8,68.6);break;
       case 'card': footprint(0,0,-1,15,11);break;
       case 'hood':

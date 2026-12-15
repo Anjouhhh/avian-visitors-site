@@ -79,8 +79,13 @@ function pack(entries,seed,W,H,size,font,unit) {
     const cx=(mass?sumX/mass*.32+W*.34:W/2)-width/2;
     const cy=(mass?sumY/mass*.32+H*.34:H/2)-height/2;
     const first=rng()*TAU;
+    // A ring farther out than the farthest in-bounds place, plus one cell
+    // for rounding, has no place to test, so the search ends there.
+    const right=W-width-1,bottom=H-height-1;
+    const reach=Math.min(Math.hypot(W,H)*.67,
+      1+Math.hypot(Math.max(Math.abs(cx-1),Math.abs(right-cx)),Math.max(Math.abs(cy-1),Math.abs(bottom-cy))));
     let x,y,found=false;
-    search: for(let radius=0;radius<=Math.hypot(W,H)*.67;radius++) {
+    search: for(let radius=0;radius<=reach;radius++) {
       const steps=Math.max(1,Math.ceil(radius*TAU));
       for(let i=0;i<steps;i++){
         const theta=first+TAU*i/steps;
@@ -216,12 +221,16 @@ export class Collage {
     }
     // A short landscape phone may need a taller sheet for readable captions.
     // Always draw the framed print, even when the enlargement needs scrolling.
-    const layout=printLayout(prints,view,seed)||printLayout(prints,view,seed,true);
+    // A visitor already on the print leaves the prints and their order as
+    // they were. The same prints, view and seed pack the same cells.
+    const kept=!change&&this.layout.view===view&&this.layout.seed===seed;
+    const layout=kept?{...this.layout,fit:this.layout.fit.map((s,i)=>({...s,item:prints[i]}))}:
+      printLayout(prints,view,seed)||printLayout(prints,view,seed,true);
     if(!layout)return;
     this.container.classList.toggle('extended',layout.extend);
     if(!layout.extend)this.container.scrollTop=0;
     document.querySelector('#empty').hidden=true;
-    this.layout=layout;
+    this.layout={...layout,view,seed};
     const {fit,unit}=layout;
     for(const [id,tile] of this.tiles) {
       if(!ids.has(id)){tile.remove();this.tiles.delete(id)}
