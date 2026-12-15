@@ -103,7 +103,7 @@ def collect(browser,size):
     page.wait_for_selector('[data-key=board]')
     page.wait_for_timeout(250)
     initial=len(requests)
-    assert len([r for r in requests if r.endswith('.png')])==64,requests
+    assert len([r for r in requests if '/assets/birds/' in r and r.endswith(('.png','.avif'))])==64,requests
     page.context.set_offline(True)
     def press(selector):
         el=page.locator(selector)

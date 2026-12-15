@@ -15,6 +15,15 @@ for pose in files:
     data=(Path('assets/birds')/pose['file']).read_bytes()
     assert sha256(data).hexdigest()==pose['sha256']
 print('PASS all 64 manifest hashes and 32 entries')
+# The page reads the web copies (tools/birds.py): same birds, same order, sizes of the PNGs.
+web=json.loads(Path("assets/birds/web/birds.json").read_text("utf-8"))
+assert [(s['common_name'],s['scientific_name']) for s in web['species']]==[(s['common_name'],s['scientific_name']) for s in species]
+for pose,copy in zip(files,[p for s in web['species'] for p in s['poses']]):
+    png=(Path('assets/birds')/pose['file']).read_bytes()
+    assert (copy['id'],copy['file'])==(pose['id'],Path(pose['file']).stem)
+    assert (copy['w'],copy['h'])==(int.from_bytes(png[16:20],'big'),int.from_bytes(png[20:24],'big'))
+    assert (Path('assets/birds/web')/(copy['file']+'.avif')).stat().st_size>0
+print('PASS web copies match the manifest')
 desktop={'lid':(730,170),'board':(670,420),'card':(390,330),'base':(732,646),'mic':(1150,456),'hood':(1160,196),'power':(280,490)}
 phone={'lid':(180,198),'board':(160,332),'card':(57,305),'base':(180,436),'mic':(311,270),'hood':(316,150),'power':(126,548)}
 # Fixed points read off the two exploded frame plates, not the JS hit regions.

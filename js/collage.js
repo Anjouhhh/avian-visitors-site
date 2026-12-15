@@ -5,13 +5,11 @@ const paper=document.createElement('canvas').getContext('2d',{willReadFrequently
 const previews=new WeakMap();
 async function thumbnail(pose) {
   if(!previews.has(pose)) {
-    const promise=pose.source.decode().then(async ()=>{
-      const source=pose.source;
-      const w=source.width,h=source.height,r=148/Math.max(w,h);
-      const preview=await createImageBitmap(source,{resizeWidth:Math.round(w*r),resizeHeight:Math.round(h*r),resizeQuality:'high'});
-      return {preview,aspect:w/h};
-    });
-    previews.set(pose,promise);
+    // The mask is the 148 px resize of the source PNG, made by Chrome in
+    // tools/birds.py, so every web copy packs the same collage.
+    const {w,h,mask}=pose,r=148/Math.max(w,h);
+    previews.set(pose,pose.source.decode().then(async ()=>({
+      preview:await createImageBitmap(mask.sheet,mask.x,mask.y,Math.round(w*r),Math.round(h*r)),aspect:w/h})));
   }
   return previews.get(pose);
 }

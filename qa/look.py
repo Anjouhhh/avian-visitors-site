@@ -1,6 +1,7 @@
-import sys, threading, http.server
+import os, sys, threading, http.server
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from backend import connect, ENV
 
 sizes=['1440x900','1280x720','1024x768','768x1024','390x844','360x740']
 class Local(http.server.SimpleHTTPRequestHandler):
@@ -8,8 +9,6 @@ class Local(http.server.SimpleHTTPRequestHandler):
 host=http.server.ThreadingHTTPServer(('127.0.0.1',0),Local)
 threading.Thread(target=host.serve_forever,daemon=True).start()
 url=f'http://127.0.0.1:{host.server_port}/'
-def connect(p):
-    return p.chromium.launch(channel="chrome",headless=True)
 def prepare(page):
     page.on('pageerror',lambda exc:print('ERROR',exc))
     page.on('console',lambda m: print(m.type,m.text) if m.type in ['error','warning'] else None)

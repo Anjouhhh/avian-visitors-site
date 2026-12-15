@@ -138,20 +138,34 @@ export function paperSurface(canvas) {
   const w=canvas.width=Math.ceil(innerWidth*scale),h=canvas.height=Math.ceil(innerHeight*scale);
   const ctx=canvas.getContext('2d'), rand=random(234051);
   const pixels=ctx.createImageData(w,h), data=pixels.data;
+  // Value-noise lattices; the per-column cell and fraction are computed once, a row of each field per y.
   const fields=[13,44,170].map(s=>{
-    const size=s*scale, cols=Math.ceil(w/size)+2;
-    const grid=Array.from({length:cols*(Math.ceil(h/size)+2)},()=>rand()-.5);
-    return (x,y)=>{
-      const i=x/size,j=y/size, k=Math.floor(j)*cols+Math.floor(i);
-      return mix(mix(grid[k],grid[k+1],i%1),mix(grid[k+cols],grid[k+cols+1],i%1),j%1);
+    const size=s*scale, cols=Math.ceil(w/size)+2, line=new Float64Array(w);
+    const grid=Float64Array.from({length:cols*(Math.ceil(h/size)+2)},()=>rand()-.5);
+    const cell=new Int32Array(w), frac=new Float64Array(w);
+    for(let x=0;x<w;x++) {const i=x/size;cell[x]=Math.floor(i);frac[x]=i%1}
+    return y=>{
+      const j=y/size, row=Math.floor(j)*cols, t=j%1;
+      for(let x=0;x<w;x++) {
+        const k=row+cell[x], f=frac[x];
+        line[x]=mix(mix(grid[k],grid[k+1],f),mix(grid[k+cols],grid[k+cols+1],f),t);
+      }
+      return line;
     };
   });
-  for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
-    const i=(y*w+x)*4;
-    const edge=Math.min(x,w-x,y,h-y)/scale;
-    const a=(rand()+rand()-1)*21+fields[0](x,y)*6+fields[1](x,y)*10+fields[2](x,y)*17
-      -Math.max(0,1-edge/23)**2*(22+rand()*13)-Math.max(0,4-edge)*rand()*17;
-    data[i]=a<0?82:255;data[i+1]=a<0?52:253;data[i+2]=a<0?22:244;data[i+3]=Math.abs(a);
+  const side=new Float64Array(w);
+  for(let x=0;x<w;x++) side[x]=Math.min(x,w-x);
+  for(let y=0;y<h;y++) {
+    const f0=fields[0](y),f1=fields[1](y),f2=fields[2](y), across=Math.min(y,h-y);
+    for(let x=0,i=y*w*4;x<w;x++,i+=4) {
+      const edge=Math.min(side[x],across)/scale;
+      let a=(rand()+rand()-1)*21+f0[x]*6+f1[x]*10+f2[x]*17;
+      // The two border terms are exactly zero away from the edge, but their rand() calls still happen.
+      const r1=rand(), r2=rand();
+      if(edge<23) a-=Math.max(0,1-edge/23)**2*(22+r1*13);
+      if(edge<4) a-=Math.max(0,4-edge)*r2*17;
+      data[i]=a<0?82:255;data[i+1]=a<0?52:253;data[i+2]=a<0?22:244;data[i+3]=Math.abs(a);
+    }
   }
   ctx.putImageData(pixels,0,0);
   ctx.scale(scale,scale);

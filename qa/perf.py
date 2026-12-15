@@ -22,7 +22,7 @@ Every run pins the viewport and DPR (default 1440x900 at 1), reduced motion off,
 en-GB locale, the wall clock (Date starts at 2026-05-12 15:30 local and runs
 in real time) and Math.random. Each value is the median of --runs. --profile adds JS self-time and trace
 event hotspots (idle, assembly, listening); it is not used for the numbers.
-Set AVIAN_CHANNEL=shell for Playwright's bundled headless shell (no Chrome installed).
+The browser and renderer come from qa/backend.py (AVIAN_BACKEND, default gpu).
 """
 from look import *
 import argparse, json, os, platform, statistics, time
@@ -41,9 +41,7 @@ static now(){return R.now()+off}};window.Date=D})()"""%START_MS
 TRACE=['devtools.timeline','disabled-by-default-devtools.timeline','toplevel','blink.user_timing']
 PROFILE_TRACE=TRACE+['v8.execute']
 
-def browser(p):
-    channel=os.environ.get('AVIAN_CHANNEL','chrome')
-    return p.chromium.launch(channel=None if channel=='shell' else channel,headless=True)
+browser=connect
 
 def open_page(b):
     ctx=b.new_context(viewport=VIEW,device_scale_factor=DPR,reduced_motion='no-preference',
@@ -85,6 +83,8 @@ def settle(page,wire,limit=240):
         if not wire.busy() and wire.done and time.monotonic()-wire.touched>=QUIET:return
     raise TimeoutError('network never went quiet')
 
+def illustration(u):return '/assets/birds/' in u and u.endswith(('.png','.avif'))
+
 def transfer(b):
     page,cdp=open_page(b);page.add_init_script(ONLOAD)
     cdp.send('Network.enable');cdp.send('Network.setCacheDisabled',{'cacheDisabled':True});throttle(cdp)
@@ -96,7 +96,7 @@ def transfer(b):
     for rid,(t,size) in wire.done.items():
         u=wire.sent.get(rid,(0,''))[1]
         if not u:continue
-        k='illustration' if '/assets/birds/' in u and not u.endswith('.json') else u.rsplit('.',1)[-1].split('?')[0] if '.' in u.rsplit('/',1)[-1] else 'html'
+        k='illustration' if illustration(u) else u.rsplit('.',1)[-1].split('?')[0] if '.' in u.rsplit('/',1)[-1] else 'html'
         kinds[k]=kinds.get(k,0)+size
     nav=page.evaluate("JSON.stringify(performance.getEntriesByType('navigation')[0])")
     onload=page.evaluate("__birds")
@@ -105,7 +105,7 @@ def transfer(b):
     out={'h1_bytes':sum(s for _,s in wire.done.values()),'h2_seconds':round(ready/1000,3),
          'h2_signal':'birds-ready mark' if mark is not None else 'last illustration onload',
          'last_response_seconds':round(wire.last()-first,3),
-         'requests':len(wire.sent),'illustrations':sum('/assets/birds/' in u and not u.endswith('.json') for _,u in wire.sent.values()),
+         'requests':len(wire.sent),'illustrations':sum(illustration(u) for _,u in wire.sent.values()),
          'failed':[wire.sent[r][1] for r in wire.failed if r in wire.sent],'bytes_by_kind':kinds,'load_event_seconds':round(json.loads(nav)['loadEventEnd']/1000,3),
          'illustration_onloads':len(onload),'last_illustration_onload_seconds':round(max(onload,default=0)/1000,3)}
     page.context.close()
@@ -260,13 +260,12 @@ if __name__=='__main__':
     args=ap.parse_args()
     VIEW=viewport(args.viewport);DPR=args.dpr
     result={'when':time.strftime('%Y-%m-%dT%H:%M:%S%z'),'platform':platform.platform(),'cpu':platform.processor() or os.cpu_count(),
-            'channel':os.environ.get('AVIAN_CHANNEL','chrome'),'commit':git('rev-parse','HEAD'),
+            'commit':git('rev-parse','HEAD'),
             'dirty':bool(git('status','--porcelain','--untracked-files=no')),
             'throttle':{'down_mbps':20,'rtt_ms':RTT},'viewport':VIEW,'dpr':DPR,'runs':args.runs,'median':{},'samples':{}}
     with sync_playwright() as p:
-        b=browser(p);result['browser']=b.version
-        probe=b.new_page();result['gpu']=probe.evaluate("""()=>{const g=document.createElement('canvas').getContext('webgl');
-          const x=g&&g.getExtension('WEBGL_debug_renderer_info');return x?g.getParameter(x.UNMASKED_RENDERER_WEBGL):null}""")
+        b=browser(p);result['env']=dict(ENV);result['browser']=b.version
+        probe=b.new_page();result['gpu']=ENV['renderer']
         result['refresh_hz']=probe.evaluate("""()=>new Promise(ok=>{const t=[];const f=n=>{t.push(n);
           t.length<61?requestAnimationFrame(f):ok(Math.round(60000/(t[60]-t[0])))};requestAnimationFrame(f)})""");probe.close()
         for task in args.only.split(','):

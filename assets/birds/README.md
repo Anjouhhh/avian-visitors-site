@@ -37,3 +37,19 @@ CC BY-NC-SA 4.0 (see `LICENSE`). Non-commercial use only. Creator: Anjouhhh.
 - `manifest.json`: Avian Visitors asset-pack manifest (format version 1).
 - The upload-ready ZIP is attached to the [v1.0.0 release](https://github.com/Anjouhhh/AvianVisitors-China/releases/tag/v1.0.0).
   It passes upstream `avian/scripts/bundle_validate.py`.
+
+## Web copies
+
+The website loads `web/` instead of the PNGs. `tools/birds.py` in this repository makes it from the
+PNGs, which stay the source and the fallback for browsers without AVIF. The copies are adaptations of
+the illustrations under the same CC BY-NC-SA 4.0 license and credits.
+
+- `web/<scientific-name>.avif` and `web/<scientific-name>-2.avif`: each PNG at its source size, encoded
+  with Pillow (libavif, aom) at 4:4:4 chroma, speed 4. Each image uses the lowest quality that keeps
+  SSIM at or above 0.9805 against the PNG. The SSIM is measured on the paper colour at 148, 258 and
+  430 CSS px and DPR 1, 2 and 3, the check of `qa/pixels.py ssim`. The qualities are in
+  `tools/birds-quality.json` (42 to 68).
+- `web/masks.webp`: the alpha of the 148 px collage previews, lossless, eight to a row in manifest
+  order. Chrome resizes the PNGs as the page did before, so the collage packs the same birds in the
+  same places.
+- `web/birds.json`: the names and source sizes the page needs, taken from `manifest.json`.

@@ -1,6 +1,5 @@
 import {Collage} from './collage.js';
-import manifest from '../assets/birds/manifest.json' with {type:'json'};
-const root='assets/birds/';
+import {library} from './library.js';
 const collection=document.querySelector('#birds');
 const printView=document.querySelector('#print');
 const enlarge=document.querySelector('#enlarge');
@@ -12,33 +11,13 @@ const pause=document.querySelector('#pause');
 const popup=document.querySelector('#postcard');
 const HOUR=3600000;
 
-// Detached sources keep the local files available to a disconnected tab.
-// The browser counts these reads as part of page load. Only the visible
-// prints request a decode or an alpha map. Limit the file-server queue.
-async function library() {
-  const species=manifest.species.map((s,id)=>({...s,id}));
-  const queue=species.flatMap(s=>s.poses);
-  async function fill() {
-    while(queue.length) {
-      const pose=queue.shift();
-      const source=pose.source=new Image();
-      source.decoding='async';source.fetchPriority='low';
-      await new Promise((resolve,reject)=>{
-        source.onload=resolve;source.onerror=reject;
-        source.src=root+pose.file;
-      });
-    }
-  }
-  await Promise.all([fill(),fill(),fill()]);
-  return species;
-}
 const chance=()=>Math.random();
 const pick=list=>list[Math.floor(chance()*list.length)];
 const ago=(time)=>new Date(time).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 
 export class Visitors {
   constructor(print,update) {
-    this.assets=library();
+    this.assets=library;
     this.print=print;
     this.update=update;
     this.collage=new Collage(collection,s=>this.show(s));
