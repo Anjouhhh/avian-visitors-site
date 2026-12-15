@@ -236,7 +236,7 @@ dialog h3 {border-top:1px solid #998977;padding-top:13px;margin:15px 0 8px}
 #postcard .note {margin:2px 0 6px}
 .listen-tools {display:flex;justify-content:space-between;border-block:1px solid #9b8e78;margin:5px 0 0;gap:4px}
 .listen-tools button {font:13px var(--notes)}
-#windows {display:flex;gap:0}
+#windows {display:flex}
 #windows button[aria-pressed=true] {text-decoration:underline;text-underline-offset:5px}
 body[data-mode=listening] #station {width:clamp(235px,17vw,325px)}
 @media(min-aspect-ratio:1.02/1) {

@@ -1,6 +1,6 @@
 // Cabinet of pen, wash and orthographic drawing tools. Model units are mm.
 export const ink = '#2a2520', blue = '#2f4b6e', red = '#b83f29', paper = '#f3ebd9';
-export const X = [.8525,.274], Y = [-.5227,.447], Z = [0,-.851];
+const X = [.8525,.274], Y = [-.5227,.447], Z = [0,-.851];
 export function project(x,y,z=0) {
   return [x*X[0]+y*Y[0],x*X[1]+y*Y[1]+z*Z[1]];
 }

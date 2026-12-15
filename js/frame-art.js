@@ -7,7 +7,7 @@ import {cardFace} from './board.js';
 const gold='#c8a45f', cream='#eae1bf', green='#31564e', black='#292d29';
 const pi=Math.PI;
 const metal=()=>wash(0,0,5,11,'#9c9c8c','#fff6de','#c5bfaa','#ede5cb');
-export const outer=[231,317.5], boardSize=[296.7,210];
+const outer=[231,317.5], boardSize=[296.7,210];
 export const aperture=[135.2,191.2];
 // Socket centre relative to the panel centre, with the frame hung upright.
 export const socket=[-44.4,11.8];
