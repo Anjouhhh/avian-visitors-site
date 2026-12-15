@@ -221,12 +221,16 @@ export class Collage {
     }
     // A short landscape phone may need a taller sheet for readable captions.
     // Always draw the framed print, even when the enlargement needs scrolling.
-    const layout=printLayout(prints,view,seed)||printLayout(prints,view,seed,true);
+    // A visitor already on the print leaves the prints and their order as
+    // they were. The same prints, view and seed pack the same cells.
+    const kept=!change&&this.layout.view===view&&this.layout.seed===seed;
+    const layout=kept?{...this.layout,fit:this.layout.fit.map((s,i)=>({...s,item:prints[i]}))}:
+      printLayout(prints,view,seed)||printLayout(prints,view,seed,true);
     if(!layout)return;
     this.container.classList.toggle('extended',layout.extend);
     if(!layout.extend)this.container.scrollTop=0;
     document.querySelector('#empty').hidden=true;
-    this.layout=layout;
+    this.layout={...layout,view,seed};
     const {fit,unit}=layout;
     for(const [id,tile] of this.tiles) {
       if(!ids.has(id)){tile.remove();this.tiles.delete(id)}
