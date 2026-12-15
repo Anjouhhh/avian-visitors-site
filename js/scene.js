@@ -359,9 +359,8 @@ export class Scene {
   wave(now) {
     this.traceAt=now;
     const p=this.current;
-    this.wireless.removeAttribute('d');
     if(p.push<.7){
-      this.trace.removeAttribute('d');
+      this.trace.removeAttribute('d');this.wireless.removeAttribute('d');
       return;
     }
     const [x,y]=this.xy(add(p.hood,[23,8]));
@@ -384,9 +383,11 @@ export class Scene {
       const end=upright?[frame.center[0]+frame.scale*77,frame.center[1]-158.75*frame.scale]:
         [frame.center[0]-115.5*frame.scale,frame.center[1]-24*frame.scale];
       const mid=between(start,end,.5);
-      this.wireless.setAttribute('d','M'+start+' Q'+[end[0],mid[1]]+' '+end);
+      // While listening the link stays still and only its dashes move.
+      const link='M'+start+' Q'+[end[0],mid[1]]+' '+end;
+      if(this.wireless.getAttribute('d')!==link)this.wireless.setAttribute('d',link);
       this.wireless.style.strokeDashoffset=this.reduced||this.paused?'0':String(-now*.018%6);
-    }
+    }else this.wireless.removeAttribute('d');
   }
   annotations(p,v) {
     const {w,small,upright}=v;
